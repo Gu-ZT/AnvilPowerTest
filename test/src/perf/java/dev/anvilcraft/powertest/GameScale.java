@@ -55,6 +55,7 @@ public final class GameScale {
     private static volatile long detachTime;
     private static volatile long attachTime;
     private static volatile PlacementTrial placement;
+    private static volatile Continuity continuity;
     private static volatile String placementFields;
     private static long warmMax;
     private static long linksReady;
@@ -185,9 +186,12 @@ public final class GameScale {
         if (quit || server.getPlayerList().getPlayers().isEmpty()) {
             return;
         }
-        var level = server.overworld();
+        final var level = server.overworld();
         if (PerfTrace.ENABLED) {
             PerfTrace.record(server, serverStage);
+        }
+        if (continuity != null) {
+            continuity.post(server);
         }
         if (placement != null) {
             placement.sample(server);
@@ -207,6 +211,11 @@ public final class GameScale {
             return;
         }
         if (request >= 0) {
+            if (continuity != null) {
+                continuity.next();
+            } else if (request == 1 && "acceptance".equals(System.getProperty("power.suite", "acceptance"))) {
+                continuity = new Continuity(server.getTickCount());
+            }
             serverStage = request;
             request = -1;
             active = -1;
@@ -214,6 +223,11 @@ public final class GameScale {
             if (serverStage == SCENES.size()) {
                 PerfTrace.close();
                 ticks.close();
+                if (continuity != null) {
+                    Continuity completed = continuity;
+                    continuity = null;
+                    completed.save();
+                }
                 System.out.println("PERF COMPLETE");
                 quit = true;
                 return;
@@ -458,6 +472,10 @@ public final class GameScale {
     public static void frame(RenderFrameEvent.Post event) {
         long now = System.nanoTime();
         long interval = now - last;
+        Continuity ongoing = continuity;
+        if (ongoing != null && last > 0) {
+            ongoing.frame(interval);
+        }
         PlacementTrial building = placement;
         if (building != null && last > 0) {
             building.frame(interval);

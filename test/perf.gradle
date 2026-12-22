@@ -67,7 +67,7 @@ neoForge.runs.create('perfClient') {
         jvmArgument '-XX:ConcGCThreads=2'
         jvmArgument '-XX:ParallelGCThreads=4'
         systemProperty 'max.bg.threads', '2'
-    } else if (project.findProperty('perf.latency') != 'g1') {
+    } else if (!(project.findProperty('perf.latency') in ['g1', 'g1-fixed'])) {
         jvmArgument '-Xms768m'
     }
     programArguments.addAll('--width', '1280', '--height', '720')
@@ -86,4 +86,9 @@ tasks.register('perfCore', JavaExec) {
 tasks.register('perfReport', Exec) {
     group = 'verification'
     commandLine 'node', file('src/perf/report.cjs').absolutePath, game.absolutePath
+}
+tasks.register('perfVerify', Exec) {
+    group = 'verification'
+    description = 'Check six complete acceptance stages, including setup, screenshots, warmup and inter-tick stalls.'
+    commandLine 'node', file('src/perf/report.cjs').absolutePath, game.absolutePath, 'strict'
 }

@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -73,7 +74,8 @@ public final class LevelFileQueue {
     private static void write(LevelStorageSource.LevelDirectory directory, byte[] bytes, long start) {
         try {
             Path temporary = Files.createTempFile(directory.path(), "level", ".dat");
-            Files.write(temporary, bytes);
+            // 压缩在主线程完成，但临时文件仍与 NbtIo 的路径写入一样要求同步落盘后才可替换。
+            Files.write(temporary, bytes, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.SYNC);
             if (!Util.safeReplaceOrMoveFile(directory.dataFile(), temporary, directory.oldDataFile(), false)) {
                 throw new IOException("Cannot install " + temporary);
             }

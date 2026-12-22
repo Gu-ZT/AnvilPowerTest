@@ -58,8 +58,17 @@ neoForge.runs.configureEach { run ->
         run.systemProperty 'anvilpowertest.snapshots', 'true'
         if (run.name == 'perfClient') run.systemProperty 'anvilpowertest.verifySnapshot', 'true'
     }
-    if (run.name in ['client', 'perfClient'] && project.findProperty('perf.latency') == 'g1') {
-        run.jvmArgument '-Xms2304m'
+    def latency = project.findProperty('perf.latency')
+    if (run.name in ['client', 'perfClient'] && latency in ['g1', 'g1-fixed']) {
+        if (latency == 'g1-fixed') {
+            // Reserve and touch the benchmark's heap ceiling before the world starts, never mid-flight.
+            if (run.name == 'client') run.jvmArgument '-Xmx3200m'
+            run.jvmArgument '-Xms3200m'
+            run.jvmArgument '-XX:+UseG1GC'
+            run.jvmArgument '-XX:+AlwaysPreTouch'
+        } else {
+            run.jvmArgument '-Xms2304m'
+        }
         run.jvmArgument '-XX:MaxGCPauseMillis=15'
         run.jvmArgument '-XX:G1HeapRegionSize=4m'
         run.systemProperty 'max.bg.threads', '2'

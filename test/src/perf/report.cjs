@@ -92,3 +92,8 @@ write('report.md', ['# 电网压测（时间单位 ms）', '', columns.join(' | 
 console.table(rows.map(({n,layers,movers,display,fps,frame_p99,tps,tick_p99,steady,valid}) =>
     ({n,layers,movers,display,fps,frame_p99,tps,tick_p99,steady,valid})));
 if (rows.some(x => !x.valid)) throw Error('Incomplete tracking, motion or rendering. See raw samples.');
+if (process.argv[3] === 'strict') {
+    require('./continuity.cjs')(stages, rows, read('continuity'), frames, ticks);
+} else if (process.argv[3]) {
+    throw Error('Expected strict or no mode');
+}
