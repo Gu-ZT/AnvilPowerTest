@@ -30,7 +30,8 @@ const rows = stages.map(s => {
     const subpasses = f.map(x => x.oit_passes).sort((a,b) => a - b);
     const stageMatches = s.oit === undefined ? f.every(x => x.oit_passes === undefined) :
         ['true', 'false'].includes(s.oit) && f.every(x => x.oit_passes === passes);
-    const valid = stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
+    const views = f[0].view_mismatches === undefined ? '' : f.reduce((n, x) => n + x.view_mismatches, 0);
+    const valid = (views === '' || views === 0) && stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
         x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
         x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
         x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
@@ -55,7 +56,7 @@ const rows = stages.map(s => {
         links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, oit:s.oit ?? '',
         oit_passes_min:subpasses[0] ?? '',
         oit_passes_max:subpasses.at(-1) ?? '',
-        first_links:lines && s.n > 1 ? valid && s.links_ready_ns > 0 && s.links_ready_ns < 100e6 : '', valid,
+        view_mismatches:views, first_links:lines && s.n > 1 ? valid && s.links_ready_ns > 0 && s.links_ready_ns < 100e6 : '', valid,
         steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : ''};
 });
 const columns = Object.keys(rows[0]);

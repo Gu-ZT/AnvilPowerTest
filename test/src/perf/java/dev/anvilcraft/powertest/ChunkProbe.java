@@ -18,6 +18,7 @@ final class ChunkProbe {
     static final boolean ENABLED = "chunks".equals(System.getProperty("power.suite"));
     private static final boolean CONTROL = Boolean.getBoolean("power.control");
     private static final AtomicLong FRAME = new AtomicLong();
+    private static volatile long displayedGrid;
     private static volatile int tracked;
     private static volatile int surfaces;
     private static volatile int edges;
@@ -71,7 +72,8 @@ final class ChunkProbe {
         FRAME.set(0);
     }
 
-    static void frame(long interval, int sources) {
+    static void frame(long interval, int sources, long gridId) {
+        displayedGrid = gridId;
         tracked = sources;
         surfaces = PowerRangeRenderEvents.drawnRanges;
         edges = PowerRangeRenderEvents.emittedLinks;
@@ -110,11 +112,16 @@ final class ChunkProbe {
         if (elapsed < 180) {
             return false;
         }
-        int size = level.getData(AnvilPowerTest.NETWORK).at(new Vec3(0.5, 0.5, 0.5)).stream().mapToInt(grid -> grid.size()).max().orElse(0);
+        var grids = level.getData(AnvilPowerTest.NETWORK).at(new Vec3(0.5, 0.5, 0.5));
+        int size = grids.stream().mapToInt(grid -> grid.size()).max().orElse(0);
+        long serverGrid = grids.stream().mapToLong(grid -> grid.id()).findFirst().orElse(0);
         System.out.println("PERF CHUNK " + phase + " control=" + CONTROL + " size=" + size + " tracked=" + tracked + " moves=" + moving
             + " surfaces=" + surfaces + " edges=" + edges + " detached=" + unloaded + " attached=" + loaded + " wire=" + peak / 1e6
-            + " tick=" + peakTick / 1e6 + " frame=" + peakFrame / 1e6);
+            + " tick=" + peakTick / 1e6 + " frame=" + peakFrame / 1e6 + " serverGrid=" + serverGrid + " clientGrid=" + displayedGrid);
         out.flush();
+        if (!CONTROL && phase != 1 && (grids.size() != 1 || serverGrid != displayedGrid)) {
+            throw new IllegalStateException("Mismatched server grid and displayed grid");
+        }
         if (phase == 2) {
             out.close();
             if (tracked != 2048 || (!CONTROL && (moving != 512 || size != 2048 || surfaces != 2048 || edges == 0))) {

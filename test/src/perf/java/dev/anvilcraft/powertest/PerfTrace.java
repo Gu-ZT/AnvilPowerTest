@@ -11,7 +11,7 @@ import java.util.Locale;
 /// 仅在隔离游戏启用。一个区间从上一次 Post 采样到这一次 Post，包含刻间任务，不能当成实际刻时。
 public enum PerfTrace {
     HOST, BLOCKS, DRONES, COMMIT, REBUILD, DISPATCH, VIEW,
-    LEVEL, CACHE, BROADCAST, DISTANCE, UNLOAD, MANAGER, TRACKING, CONNECTION, SEND,
+    LEVEL, CACHE, BROADCAST, DISTANCE, UNLOAD, MANAGER, TRACKING, CONNECTION, PLAYER, WAIT, SEND,
     SAVE, PLAYERS, CHUNKS, ENTITIES, METADATA, FILE;
 
     static final boolean ENABLED = Boolean.getBoolean("power.trace");

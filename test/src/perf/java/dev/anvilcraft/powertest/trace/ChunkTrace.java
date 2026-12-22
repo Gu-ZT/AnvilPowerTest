@@ -58,4 +58,22 @@ abstract class ChunkTrace {
     private void anvilpower$endUnload(CallbackInfo callback) {
         PerfTrace.UNLOAD.end();
     }
+
+    @Inject(
+        method = {"getChunk", "getChunkFuture"},
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerChunkCache$MainThreadExecutor;"
+            + "managedBlock(Ljava/util/function/BooleanSupplier;)V")
+    )
+    private void anvilpower$beginWait(CallbackInfoReturnable<?> callback) {
+        PerfTrace.WAIT.begin();
+    }
+
+    @Inject(
+        method = {"getChunk", "getChunkFuture"},
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerChunkCache$MainThreadExecutor;"
+            + "managedBlock(Ljava/util/function/BooleanSupplier;)V", shift = At.Shift.AFTER)
+    )
+    private void anvilpower$endWait(CallbackInfoReturnable<?> callback) {
+        PerfTrace.WAIT.end();
+    }
 }

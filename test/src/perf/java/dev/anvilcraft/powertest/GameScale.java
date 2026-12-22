@@ -1,5 +1,6 @@
 package dev.anvilcraft.powertest;
 
+import dev.anvilcraft.power.GridState;
 import dev.anvilcraft.powertest.client.PowerRangeRenderEvents;
 import net.minecraft.client.GraphicsPreset;
 import net.minecraft.client.Minecraft;
@@ -69,6 +70,9 @@ public final class GameScale {
     private static long moveTime;
     private static int frameStage = -1;
     private static int extracted = -1;
+    private static volatile GridState expected = GridState.DISCONNECTED;
+    private static long displayedGrid;
+    private static int mismatches;
     private static int tracked;
     private static int visible;
     private static int links;
@@ -124,7 +128,7 @@ public final class GameScale {
                 moves++;
             };
             frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,"
-                + "width,height,iconified,edges,surfaces,age,oit_passes");
+                + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches");
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
                 + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit");
@@ -232,11 +236,16 @@ public final class GameScale {
             }
         }
         if (settle > 0 && --settle == 0) {
-            int n = 0;
+            expected = GridState.DISCONNECTED;
             if (!BLOCKS.isEmpty() || !DRONES.isEmpty()) {
                 Vec3 point = BLOCKS.isEmpty() ? DRONES.getFirst().getBoundingBox().getCenter() : Vec3.atCenterOf(BLOCKS.iterator().next());
-                n = level.getData(AnvilPowerTest.NETWORK).at(point).stream().mapToInt(grid -> grid.size()).max().orElse(0);
+                var grids = level.getData(AnvilPowerTest.NETWORK).at(point);
+                if (grids.size() != 1) {
+                    throw new IllegalStateException("Expected one connected grid");
+                }
+                expected = grids.iterator().next();
             }
+            int n = expected.size();
             System.out.println("PERF READY " + serverStage + " size=" + n + " moves=" + moves);
             int load = MixedProbe.ENABLED && serverStage > 0 ? 1 : 0;
             if (n != SCENES.get(serverStage).count() + load) {
@@ -362,11 +371,26 @@ public final class GameScale {
         PowerRangeRenderEvents.showRanges = mode.equals("full") || mode.equals("shell");
         var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
         tracked = sources.size();
+        GridState grid = expected;
+        displayedGrid = 0;
+        mismatches = 0;
         visible = 0;
         links = 0;
         if (!mode.equals("off")) {
             for (RangeSource source : sources) {
-                if (source.view().gridId() != 0 && event.getFrustum().isVisible(source.displayRange(0).bounds())) {
+                GridView view = source.view();
+                if (ChunkProbe.ENABLED) {
+                    if (displayedGrid == 0) {
+                        displayedGrid = view.gridId();
+                    }
+                    if (view.gridId() == 0 || view.gridId() != displayedGrid || view.deficit() || view.lit()) {
+                        displayedGrid = -1;
+                    }
+                } else if (view.gridId() != grid.id() || view.deficit() != (grid.balance() < 0) || view.lit()) {
+                    // 稳态场景只有中继和关闭的发电机，缺电的混合场另有一个不显示范围的灯。
+                    mismatches++;
+                }
+                if (view.gridId() != 0 && event.getFrustum().isVisible(source.displayRange(0).bounds())) {
                     visible++;
                     if (source.isLinkRelay() && PowerRangeRenderEvents.showLinks) {
                         links++;
@@ -387,7 +411,7 @@ public final class GameScale {
         long now = System.nanoTime();
         long interval = now - last;
         if (ChunkProbe.ENABLED && last > 0) {
-            ChunkProbe.frame(interval, tracked);
+            ChunkProbe.frame(interval, tracked, displayedGrid);
         }
         last = now;
         int id = extracted;
@@ -433,7 +457,8 @@ public final class GameScale {
         var w = mc.getWindow();
         frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
             + w.getWidth() + "," + w.getHeight() + "," + w.isIconified() + "," + PowerRangeRenderEvents.emittedLinks + ","
-            + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge + "," + PowerRangeRenderEvents.oitPasses);
+            + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge + "," + PowerRangeRenderEvents.oitPasses
+            + "," + mismatches);
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
