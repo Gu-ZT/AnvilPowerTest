@@ -125,14 +125,32 @@ public final class PowerRangeFrame {
     private static void drawEdges(
         PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera, List<LineSegment> edges, int color, float width
     ) {
-        for (LineSegment edge : edges) {
-            Vec3 direction = edge.direction();
-            vertex(buffer, pose, edge.start(), camera, color)
-                .setNormal(pose, (float) direction.x, (float) direction.y, (float) direction.z)
-                .setLineWidth(width);
-            vertex(buffer, pose, edge.end(), camera, color)
-                .setNormal(pose, (float) direction.x, (float) direction.y, (float) direction.z)
-                .setLineWidth(width);
+        if (edges instanceof ProjectedLinks projection) {
+            for (int i = 0; i < projection.size(); i++) {
+                drawEdge(pose, buffer, camera, projection.start(i), projection.end(i), color, width);
+            }
+        } else {
+            for (LineSegment edge : edges) {
+                drawEdge(pose, buffer, camera, edge.start(), edge.end(), color, width);
+            }
         }
+    }
+
+    private static void drawEdge(
+        PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera, Vec3 start, Vec3 end, int color, float width
+    ) {
+        double x = end.x - start.x;
+        double y = end.y - start.y;
+        double z = end.z - start.z;
+        double length = Math.sqrt(x * x + y * y + z * z);
+        double scale = 0;
+        if (length > 0) {
+            scale = 1 / length;
+        }
+        float nx = (float) (x * scale);
+        float ny = (float) (y * scale);
+        float nz = (float) (z * scale);
+        vertex(buffer, pose, start, camera, color).setNormal(pose, nx, ny, nz).setLineWidth(width);
+        vertex(buffer, pose, end, camera, color).setNormal(pose, nx, ny, nz).setLineWidth(width);
     }
 }

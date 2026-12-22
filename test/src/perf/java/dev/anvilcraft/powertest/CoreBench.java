@@ -25,8 +25,12 @@ public final class CoreBench {
 
     private CoreBench() {}
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, InterruptedException {
         var dir = Files.createDirectories(Path.of(args[0]));
+        if (args.length > 1 && args[1].equals("projection")) {
+            ProjectionBench.run(dir.resolve("core.csv"));
+            return;
+        }
         try (var out = new PrintWriter(Files.newBufferedWriter(dir.resolve("core.csv")))) {
             out.println("operation,n,layers,pitch,moving,samples,mean_ms,p95_ms,p99_ms,max_ms,events_or_edges");
             if (args.length > 1 && args[1].equals("unload")) {

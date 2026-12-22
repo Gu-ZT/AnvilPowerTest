@@ -6,7 +6,6 @@ import dev.anvilcraft.power.PowerRange;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /// 仅保存端点下标和重合站点链。缓存候选边而非相交结果，以便本帧重新判断范围。
@@ -31,23 +30,28 @@ final class LinkTopology {
     }
 
     List<LineSegment> project(List<RelayPoint> points) {
-        var result = new ArrayList<LineSegment>(this.endpoints.length / 2);
+        Vec3[] vertices = new Vec3[this.endpoints.length];
+        int count = 0;
         for (int k = 0; k < this.endpoints.length; k += 2) {
-            this.connect(result, points, this.endpoints[k], this.endpoints[k + 1]);
+            if (this.connect(vertices, count, points, this.endpoints[k], this.endpoints[k + 1])) {
+                count++;
+            }
         }
-        return result;
+        return new ProjectedLinks(vertices, count);
     }
 
-    private void connect(List<LineSegment> result, List<RelayPoint> points, int a, int b) {
+    private boolean connect(Vec3[] vertices, int count, List<RelayPoint> points, int a, int b) {
         for (int i = a; i >= 0; i = this.duplicate[i]) {
             PowerRange start = points.get(i).range();
             for (int j = b; j >= 0; j = this.duplicate[j]) {
                 PowerRange end = points.get(j).range();
                 if (start.intersects(end) && start.center().distanceToSqr(end.center()) > 0) {
-                    result.add(new LineSegment(start.center(), end.center()));
-                    return;
+                    vertices[2 * count] = start.center();
+                    vertices[2 * count + 1] = end.center();
+                    return true;
                 }
             }
         }
+        return false;
     }
 }

@@ -104,6 +104,23 @@ class RangeRenderingTest {
         assertTrue(this.linkVertices(separate).isEmpty());
     }
 
+    @Test
+    void projectedEndpointsKeepTheirOwnFrameAcrossMovementAndReset() {
+        var renderer = new PowerRangeRenderer();
+        var first = new RelayPoint(1, new Sphere(new Vec3(1, 1, 1), 3));
+        var second = new RelayPoint(2, new Sphere(new Vec3(4, 5, 1), 3));
+        var closer = new RelayPoint(2, new Sphere(new Vec3(2, 2, 2), 3));
+        var far = new RelayPoint(3, new Sphere(new Vec3(15, 0, 0), 3));
+        Map<Long, List<PowerRange>> shell = Map.of(31L, List.of());
+        var before = renderer.extractAnalytic(shell, Map.of(31L, List.of(first, second, far)), Set.of(), 1, 0);
+        var after = renderer.extractAnalytic(shell, Map.of(31L, List.of(first, closer, far)), Set.of(31L), 2, 0);
+        renderer.clear();
+        assertEquals(1, before.linkCount());
+        assertEquals(1, after.linkCount());
+        assertEquals(List.of(first.range().center(), second.range().center()), this.linkVertices(before));
+        assertEquals(List.of(first.range().center(), closer.range().center()), this.linkVertices(after));
+    }
+
     private List<Vec3> linkVertices(PowerRangeFrame frame) {
         var camera = new Vec3(2.5, -1, 3);
         var vertices = new ArrayList<Vec3>();

@@ -33,16 +33,11 @@ final class RelayLinks {
         this.executor = executor;
     }
 
-    List<LineSegment> extract(List<RelayPoint> points, long tick) {
+    void prepare(List<RelayPoint> points, long tick) {
         if (!this.matches(points)) {
             this.reset();
         }
-        if (this.pending != null && this.pending.isDone()) {
-            this.topology = this.pending.resultNow();
-            this.pending = null;
-            this.completed = this.requested;
-            this.previous = List.of();
-        }
+        this.collect();
         boolean small = points.size() <= SYNCHRONOUS_LIMIT;
         if (this.pending == null && (small || tick != this.requested) && !points.equals(this.submitted)) {
             final var snapshot = List.copyOf(points);
@@ -56,16 +51,26 @@ final class RelayLinks {
                     this.pending = task;
                 } catch (RejectedExecutionException busy) {
                     // 其余网络已经占满队列，下帧仍只尝试最新快照，不阻塞或在这里同步回退。
-                    return this.project(points);
+                    return;
                 }
             }
             this.submitted = snapshot;
             this.requested = tick;
         }
-        return this.project(points);
     }
 
-    private List<LineSegment> project(List<RelayPoint> points) {
+    private void collect() {
+        if (this.pending != null && this.pending.isDone()) {
+            this.topology = this.pending.resultNow();
+            this.pending = null;
+            this.completed = this.requested;
+            this.previous = List.of();
+        }
+    }
+
+    List<LineSegment> project(List<RelayPoint> points) {
+        // 外壳的空间树建立期间可能已有结果，仍只收取已完成的任务，不等下一帧也不阻塞。
+        this.collect();
         if (this.topology == null) {
             return List.of();
         }

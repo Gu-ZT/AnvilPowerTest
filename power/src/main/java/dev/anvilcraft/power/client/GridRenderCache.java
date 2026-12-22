@@ -27,8 +27,8 @@ final class GridRenderCache {
         return new SurfaceBatch(this.order, List.copyOf(ranges), this.rgb, deficit);
     }
 
-    GridRenderState lines(List<RelayPoint> points, long tick) {
-        return new GridRenderState(RangeMesh.EMPTY, this.tracked.extract(points, tick), this.rgb, this.rgb);
+    GridRenderState lines(List<RelayPoint> points) {
+        return new GridRenderState(RangeMesh.EMPTY, this.tracked.project(points), this.rgb, this.rgb);
     }
 
     GridRenderState extract(List<PowerRange> ranges, List<PowerRange> relays, boolean deficit) {
