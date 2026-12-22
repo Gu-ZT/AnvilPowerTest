@@ -2,6 +2,7 @@ package dev.anvilcraft.power;
 
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -13,7 +14,6 @@ import java.util.Set;
 /// 中心分层索引。工作区只在世界线程内使用；交还控制权给监听器前已经完成邻接更新。
 final class RangeIndex {
     private final Map<Double, RangeLayer> layers = new LinkedHashMap<>();
-    private final List<PowerPort> candidates = new ArrayList<>();
     private final List<PowerPort> hits = new ArrayList<>();
 
     private static double side(PowerRange range) {
@@ -48,50 +48,38 @@ final class RangeIndex {
         }
     }
 
-    private void collect(AABB bounds) {
+    private void collect(AABB bounds, @Nullable PowerPort source) {
         for (RangeLayer layer : this.layers.values()) {
-            layer.collect(bounds, this.candidates);
+            layer.collect(bounds, source, this.hits);
         }
     }
 
     // 新增和批量重建时，端口已不在索引且旧边已移除；每对端点只访问一次，不做差分和删边证明。
     void insert(PowerPort port) {
-        PowerRange range = port.range();
-        this.collect(range.bounds());
-        for (int i = 0; i < this.candidates.size(); i++) {
-            PowerPort other = this.candidates.get(i);
-            if (range.intersects(other.range())) {
-                AdjacentPorts.link(port, other);
-            }
+        this.collect(port.range().bounds(), port);
+        for (int i = 0; i < this.hits.size(); i++) {
+            AdjacentPorts.link(port, this.hits.get(i));
         }
-        this.candidates.clear();
+        this.hits.clear();
         this.add(port);
     }
 
     boolean refresh(PowerPort port) {
-        PowerRange range = port.range();
-        this.collect(range.bounds());
-        for (int i = 0; i < this.candidates.size(); i++) {
-            PowerPort other = this.candidates.get(i);
-            if (other != port && range.intersects(other.range())) {
-                this.hits.add(other);
-            }
-        }
-        this.candidates.clear();
+        this.collect(port.range().bounds(), port);
         boolean connected = port.replaceNeighbors(this.hits);
         this.hits.clear();
         return connected;
     }
 
     Set<GridState> at(Vec3 point) {
-        this.collect(new AABB(point, point));
+        this.collect(new AABB(point, point), null);
         Set<GridState> result = new HashSet<>();
-        for (PowerPort port : this.candidates) {
+        for (PowerPort port : this.hits) {
             if (port.range().contains(point)) {
                 result.add(port.state());
             }
         }
-        this.candidates.clear();
+        this.hits.clear();
         return Set.copyOf(result);
     }
 }
