@@ -6,6 +6,8 @@ import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
@@ -21,7 +23,13 @@ final class ChunkProbe {
     private static volatile int edges;
     private static PrintWriter out;
     private static int elapsed;
+    private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
     private static long work;
+    private static long cpu;
+    private static int batches;
+    private static int largest;
+    private static long longest;
+    private static long uptime;
     private static int calls;
     private static int unloaded;
     private static int loaded;
@@ -34,15 +42,29 @@ final class ChunkProbe {
 
     static void begin() throws IOException {
         out = new PrintWriter(Files.newBufferedWriter(Path.of("chunks.csv")));
-        out.println("control,phase,elapsed,tick_ms,calls,wire_ms,frame_ms,tracked,surfaces,edges");
+        out.println("control,phase,elapsed,tick_ms,calls,wire_ms,frame_ms,tracked,surfaces,edges,"
+            + "batches,max_batch_size,max_batch_ms,wire_cpu_ms,max_batch_end_uptime_ms");
         AnvilPowerTest.wiring = (count, operation) -> {
             calls += count;
             if (!CONTROL) {
+                long thread = threadTime();
                 long start = System.nanoTime();
                 operation.run();
-                work += System.nanoTime() - start;
+                long duration = System.nanoTime() - start;
+                work += duration;
+                cpu += threadTime() - thread;
+                batches++;
+                if (duration > longest) {
+                    longest = duration;
+                    largest = count;
+                    uptime = ManagementFactory.getRuntimeMXBean().getUptime();
+                }
             }
         };
+    }
+
+    private static long threadTime() {
+        return CPU.isCurrentThreadCpuTimeSupported() ? CPU.getCurrentThreadCpuTime() : 0;
     }
 
     static void resetFrames() {
@@ -70,7 +92,8 @@ final class ChunkProbe {
         peakTick = Math.max(peakTick, tick);
         peak = Math.max(peak, work);
         out.println(CONTROL + "," + phase + "," + elapsed + "," + tick / 1e6 + "," + calls + "," + work / 1e6 + "," + frame / 1e6
-            + "," + tracked + "," + surfaces + "," + edges);
+            + "," + tracked + "," + surfaces + "," + edges + "," + batches + "," + largest + "," + longest / 1e6
+            + "," + cpu / 1e6 + "," + uptime);
         if (phase == 1) {
             unloaded += calls;
         } else if (phase == 2) {
@@ -79,6 +102,11 @@ final class ChunkProbe {
         elapsed++;
         calls = 0;
         work = 0;
+        cpu = 0;
+        batches = 0;
+        largest = 0;
+        longest = 0;
+        uptime = 0;
         if (elapsed < 180) {
             return false;
         }
