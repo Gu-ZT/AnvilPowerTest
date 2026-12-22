@@ -54,7 +54,7 @@ public final class PowerRangeRenderer {
     /// 按电网提取并集外壳和中继连线。同一帧共用世界坐标条纹相位，每 `40` 游戏刻循环一次。
     /// 缺电变化不触发外壳重新裁剪，也不改变此前提取的帧。
     ///
-    /// @param groups 按电网编号分组的可见范围，忽略编号 `0` 和没有可见范围的电网
+    /// @param groups 按电网编号分组的可见范围，忽略编号 `0`，可用空列表只显示连线
     /// @param relays 按电网编号分组的全部已跟踪连线中继，不应按相机视锥剔除端点
     /// @param deficits 发电功率小于用电需求的电网编号集合
     /// @param gameTime 世界游戏刻
@@ -70,7 +70,7 @@ public final class PowerRangeRenderer {
         this.cache.keySet().retainAll(groups.keySet());
         List<GridRenderState> grids = new ArrayList<>();
         groups.forEach((id, ranges) -> {
-            if (id == 0 || ranges.isEmpty()) {
+            if (id == 0 || (ranges.isEmpty() && !relays.containsKey(id))) {
                 return;
             }
             GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);

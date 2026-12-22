@@ -1,0 +1,47 @@
+// Independent runtime, not part of main, jar or the player's world directory.
+sourceSets {
+    perf {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+def work = layout.buildDirectory.dir('perf').get().asFile
+def game = new File(work, 'run')
+def normal = neoForge.mods.anvilpowertest
+def harness = neoForge.mods.create('perfHarness') {
+    sourceSet sourceSets.main
+    sourceSet project(':power').sourceSets.main
+    sourceSet sourceSets.perf
+}
+neoForge.runs.configureEach { run ->
+    run.loadedMods.set([run.name == 'perfClient' ? harness : normal])
+}
+def preparePerf = tasks.register('preparePerf', Copy) {
+    from 'src/perf/options.txt'
+    into game
+}
+neoForge.runs.create('perfClient') {
+    client()
+    sourceSet = sourceSets.perf
+    gameDirectory = game
+    taskBefore preparePerf
+    systemProperty 'power.run', game.absolutePath
+    ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display', 'seed', 'amplitude'].each { key ->
+        if (project.hasProperty("perf.$key")) systemProperty "power.$key", project.property("perf.$key").toString()
+    }
+    jvmArgument '-Xmx3200m'
+    jvmArgument '-Xms768m'
+    programArguments.addAll('--width', '1280', '--height', '720')
+}
+tasks.register('perfCore', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.perf.runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    mainClass = 'dev.anvilcraft.powertest.CoreBench'
+    maxHeapSize = '2304m'
+    args work.absolutePath
+}
+tasks.register('perfReport', Exec) {
+    group = 'verification'
+    commandLine 'node', file('src/perf/report.cjs').absolutePath, game.absolutePath
+}

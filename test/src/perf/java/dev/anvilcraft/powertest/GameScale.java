@@ -1,0 +1,306 @@
+package dev.anvilcraft.powertest;
+
+import dev.anvilcraft.powertest.client.PowerRangeRenderEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+/// Only loaded by runPerfClient. Server owns devices, render thread owns samples; active/request hand off phases.
+@EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
+public final class GameScale {
+    private static final List<PerfScene> SCENES = PerfScene.scenes();
+    private static final List<PowerDrone> DRONES = new ArrayList<>();
+    private static final Set<BlockPos> BLOCKS = new HashSet<>();
+    private static volatile int active = -1;
+    private static volatile int request = -1;
+    private static volatile boolean quit;
+    private static volatile long setupTime;
+    private static int delay;
+    private static boolean started;
+    private static boolean ready;
+    private static PrintWriter stages;
+    private static PrintWriter frames;
+    private static PrintWriter ticks;
+    private static int serverStage = -1;
+    private static int settle;
+    private static int moves;
+    private static long moveTime;
+    private static int frameStage = -1;
+    private static int extracted = -1;
+    private static int tracked;
+    private static int visible;
+    private static int links;
+    private static int samples;
+    private static long extractStart;
+    private static long extractTime;
+    private static long last;
+    private static long start;
+    private static long warmUntil;
+    private static long initial;
+    private static long firstFrame;
+
+    private GameScale() {}
+
+    private static PrintWriter log(String name, String header) throws IOException {
+        var out = new PrintWriter(Files.newBufferedWriter(Path.of(name + ".csv")));
+        out.println(header);
+        out.flush();
+        return out;
+    }
+
+    @SubscribeEvent
+    public static void client(ClientTickEvent.Post event) throws IOException {
+        var mc = Minecraft.getInstance();
+        if (!started) {
+            if (!mc.isGameLoadFinished() || mc.gui.overlay() != null || mc.gui.screen() == null || ++delay < 20) {
+                return;
+            }
+            if (!Files.isSameFile(mc.gameDirectory.toPath(), Path.of(System.getProperty("power.run"))) || mc.level != null) {
+                throw new IllegalStateException("Requires the isolated perf run directory");
+            }
+            started = true;
+            boolean baseline = "baseline".equals(System.getProperty("power.suite"));
+            mc.options.renderDistance().set(baseline ? 16 : 22);
+            mc.options.simulationDistance().set(baseline ? 12 : 20);
+            PowerDrone.radius = Double.parseDouble(System.getProperty("power.radius", "32"));
+            DeviceBlockEntity.relayRadius = PowerDrone.radius;
+            PowerDrone.amplitude = Double.parseDouble(System.getProperty("power.amplitude", "4"));
+            PowerDrone.movement = (port, pos) -> {
+                long before = System.nanoTime();
+                port.moveTo(pos);
+                moveTime += System.nanoTime() - before;
+                moves++;
+            };
+            frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,width,height,iconified");
+            ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns");
+            stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
+                + "initial_ns,first_frame_ns,setup_ns,throttle");
+            String world = "Perf-" + System.currentTimeMillis();
+            var settings = new LevelSettings(world, GameType.CREATIVE,
+                new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, new WorldOptions(932L, false, false),
+                WorldPresets::createTestWorldDimensions, mc.gui.screen());
+            return;
+        }
+        if (quit) {
+            mc.stop();
+            return;
+        }
+        if (mc.level != null && mc.player != null && mc.gui.screen() == null && mc.gui.overlay() == null) {
+            if (!ready) {
+                ready = true;
+                request = 0;
+            }
+            mc.player.setYRot(0);
+            mc.player.setXRot(90);
+        }
+    }
+
+    @SubscribeEvent
+    public static void pre(ServerTickEvent.Pre event) {
+        moves = 0;
+        moveTime = 0;
+    }
+
+    @SubscribeEvent
+    public static void server(ServerTickEvent.Post event) {
+        var server = event.getServer();
+        if (quit || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        var level = server.overworld();
+        if (request >= 0) {
+            serverStage = request;
+            request = -1;
+            active = -1;
+            ticks.flush();
+            if (serverStage == SCENES.size()) {
+                ticks.close();
+                System.out.println("PERF COMPLETE");
+                quit = true;
+                return;
+            }
+            if (serverStage == 0) {
+                var player = server.getPlayerList().getPlayers().getFirst();
+                player.setGameMode(GameType.SPECTATOR);
+                int height = "baseline".equals(System.getProperty("power.suite")) ? 192 : 272;
+                player.teleportTo(level, 0.5, height, 0.5, Set.of(), 0, 90, true);
+            }
+            long before = System.nanoTime();
+            setup(level, SCENES.get(serverStage));
+            setupTime = System.nanoTime() - before;
+            settle = serverStage == 0 ? 180 : 40;
+            System.out.println("PERF SETUP " + serverStage + " " + SCENES.get(serverStage) + " ms=" + setupTime / 1e6);
+            return;
+        }
+        if (settle > 0 && --settle == 0) {
+            int n = 0;
+            if (!BLOCKS.isEmpty() || !DRONES.isEmpty()) {
+                Vec3 point = BLOCKS.isEmpty() ? DRONES.getFirst().getBoundingBox().getCenter() : Vec3.atCenterOf(BLOCKS.iterator().next());
+                n = level.getData(AnvilPowerTest.NETWORK).at(point).stream().mapToInt(grid -> grid.size()).max().orElse(0);
+            }
+            System.out.println("PERF READY " + serverStage + " size=" + n + " moves=" + moves);
+            if (n != SCENES.get(serverStage).count()) {
+                throw new IllegalStateException("Unexpected network size " + n);
+            }
+            active = serverStage;
+            return;
+        }
+        if (active >= 0) {
+            long[] times = server.getTickTimesNanos();
+            long duration = times[server.getTickCount() % times.length];
+            ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime);
+        }
+    }
+
+    private static void setup(ServerLevel level, PerfScene scene) {
+        List<BlockPos> places = new ArrayList<>();
+        List<BlockPos> eligible = new ArrayList<>();
+        for (int y = 0; y < scene.layers(); y++) {
+            for (int z = 0; z < scene.depth(); z++) {
+                for (int x = 0; x < scene.width(); x++) {
+                    int dx = x * scene.pitch() - (scene.width() - 1) * scene.pitch() / 2;
+                    int dz = z * scene.pitch() - (scene.depth() - 1) * scene.pitch() / 2;
+                    var pos = new BlockPos(dx, y * scene.pitch(), dz);
+                    places.add(pos);
+                    if (dx * dx + dz * dz < 115 * 115) {
+                        eligible.add(pos);
+                    }
+                }
+            }
+        }
+        Collections.shuffle(eligible, new Random(Long.getLong("power.seed", 42L)));
+        Set<BlockPos> fixed = new HashSet<>(places);
+        fixed.removeAll(eligible.subList(0, scene.moving()));
+        if (BLOCKS.equals(fixed) && DRONES.size() == scene.moving()) {
+            return;
+        }
+        DRONES.forEach(PowerDrone::discard);
+        DRONES.clear();
+        for (BlockPos pos : BLOCKS) {
+            if (!fixed.contains(pos)) {
+                level.removeBlock(pos, false);
+            }
+        }
+        BLOCKS.retainAll(fixed);
+        for (BlockPos pos : places) {
+            if (fixed.contains(pos) && BLOCKS.add(pos)) {
+                level.setBlock(pos, AnvilPowerTest.LINK_RELAY.getDefaultState(), Block.UPDATE_CLIENTS);
+            }
+        }
+        for (int i = 0; i < scene.moving(); i++) {
+            Vec3 base = Vec3.atCenterOf(eligible.get(i));
+            int phase = (37 * i) % 160;
+            var drone = new PowerDrone(AnvilPowerTest.LINK_RELAY_DRONE.get(), level);
+            drone.seedPhase(phase);
+            double offset = PowerDrone.amplitude * Math.sin(2 * Math.PI * phase / 160);
+            drone.setPos(base.x + offset, base.y - drone.getBbHeight() / 2, base.z);
+            if (!level.addFreshEntity(drone)) {
+                throw new IllegalStateException("Failed to spawn drone");
+            }
+            DRONES.add(drone);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void beforeExtract(ExtractLevelRenderStateEvent event) {
+        extracted = active;
+        String mode = extracted < 0 ? "off" : SCENES.get(extracted).display();
+        PowerRangeRenderEvents.showLinks = mode.equals("full") || mode.equals("links");
+        PowerRangeRenderEvents.showRanges = mode.equals("full") || mode.equals("shell");
+        var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
+        tracked = sources.size();
+        visible = 0;
+        links = 0;
+        if (!mode.equals("off")) {
+            for (RangeSource source : sources) {
+                if (source.view().gridId() != 0 && event.getFrustum().isVisible(source.displayRange(0).bounds())) {
+                    visible++;
+                    if (source.isLinkRelay() && PowerRangeRenderEvents.showLinks) {
+                        links++;
+                    }
+                }
+            }
+        }
+        extractStart = System.nanoTime();
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void afterExtract(ExtractLevelRenderStateEvent event) {
+        extractTime = System.nanoTime() - extractStart;
+    }
+
+    @SubscribeEvent
+    public static void frame(RenderFrameEvent.Post event) {
+        long now = System.nanoTime();
+        long interval = now - last;
+        last = now;
+        int id = extracted;
+        if (id < 0 || id != active || quit || request >= 0) {
+            return;
+        }
+        if (frameStage != id) {
+            frameStage = id;
+            initial = extractTime;
+            firstFrame = interval;
+            warmUntil = now + 2_200_000_000L;
+            start = 0;
+            samples = 0;
+            return;
+        }
+        if (now < warmUntil) {
+            return;
+        }
+        if (start == 0) {
+            start = now;
+            return;
+        }
+        var mc = Minecraft.getInstance();
+        var w = mc.getWindow();
+        frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
+            + w.getWidth() + "," + w.getHeight() + "," + w.isIconified());
+        samples++;
+        PerfScene scene = SCENES.get(id);
+        if (now - start >= scene.seconds() * 1_000_000_000L) {
+            String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
+                + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
+                + mc.getFramerateLimitTracker().getThrottleReason();
+            stages.println(line);
+            stages.flush();
+            frames.flush();
+            System.out.println("PERF RESULT " + line);
+            if (id + 1 == SCENES.size()) {
+                stages.close();
+                frames.close();
+            }
+            request = id + 1;
+        }
+    }
+}

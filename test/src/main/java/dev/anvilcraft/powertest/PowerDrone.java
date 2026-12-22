@@ -17,10 +17,14 @@ import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
+import java.util.function.BiConsumer;
+
 /// 移动电源、普通中继和连线中继共用运动和生命周期，实体类型决定功率与连线能力。
 public final class PowerDrone extends Entity implements RangeSource {
     private static final int PERIOD = 160;
-    private static final double RADIUS = 2.5;
+    static double radius = 2.5;
+    static double amplitude = 4;
+    static BiConsumer<PowerPort, Vec3> movement = PowerPort::moveTo;
     private @Nullable PowerPort port;
     private int phase;
     private boolean paused;
@@ -28,6 +32,10 @@ public final class PowerDrone extends Entity implements RangeSource {
     PowerDrone(EntityType<? extends PowerDrone> type, Level level) {
         super(type, level);
         this.noPhysics = true;
+    }
+
+    void seedPhase(int value) {
+        this.phase = Math.floorMod(value, PERIOD);
     }
 
     public boolean isRelay() {
@@ -41,7 +49,7 @@ public final class PowerDrone extends Entity implements RangeSource {
 
     @Override
     public Sphere displayRange(float partialTick) {
-        return new Sphere(this.getInterpolatedBoundingBox(partialTick).getCenter(), RADIUS);
+        return new Sphere(this.getInterpolatedBoundingBox(partialTick).getCenter(), radius);
     }
 
     @Override
@@ -51,7 +59,7 @@ public final class PowerDrone extends Entity implements RangeSource {
     public void onAddedToLevel() {
         super.onAddedToLevel();
         if (this.level() instanceof ServerLevel server && this.port == null) {
-            Sphere range = new Sphere(this.getBoundingBox().getCenter(), RADIUS);
+            Sphere range = new Sphere(this.getBoundingBox().getCenter(), radius);
             Power power = this.isRelay() ? Power.IDLE : new Power(8, 0);
             this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, (source, before, after) -> {
                 if (after.size() > 0) {
@@ -89,12 +97,12 @@ public final class PowerDrone extends Entity implements RangeSource {
     public void setPos(double x, double y, double z) {
         super.setPos(x, y, z);
         if (this.port != null) {
-            this.port.moveTo(this.getBoundingBox().getCenter());
+            movement.accept(this.port, this.getBoundingBox().getCenter());
         }
     }
 
     private double offset() {
-        return 4 * Math.sin(2 * Math.PI * this.phase / PERIOD);
+        return amplitude * Math.sin(2 * Math.PI * this.phase / PERIOD);
     }
 
     @Override

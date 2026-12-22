@@ -45,3 +45,5 @@ neoForge {
 }
 
 jar { from project(':power').sourceSets.main.output }
+
+apply from: 'perf.gradle'

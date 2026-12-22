@@ -24,6 +24,8 @@ import java.util.Set;
 /// 将当前世界的范围源按电网分组，在提取和提交事件之间传递独立的帧快照。
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
 public final class PowerRangeRenderEvents {
+    public static boolean showRanges = true;
+    public static boolean showLinks = true;
     private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
@@ -32,6 +34,9 @@ public final class PowerRangeRenderEvents {
 
     @SubscribeEvent
     public static void extract(ExtractLevelRenderStateEvent event) {
+        if (!showRanges && !showLinks) {
+            return;
+        }
         var level = event.getLevel();
         float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
@@ -45,11 +50,14 @@ public final class PowerRangeRenderEvents {
             }
             PowerRange range = source.displayRange(partialTick);
             // 先按电网收齐连线点，再做外壳视锥剔除，避免转动镜头时对角线跳变。
-            if (source.isLinkRelay()) {
+            if (showLinks && source.isLinkRelay()) {
                 relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
             }
             if (event.getFrustum().isVisible(range.bounds())) {
-                groups.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
+                List<PowerRange> visible = groups.computeIfAbsent(gridId, ignored -> new ArrayList<>());
+                if (showRanges) {
+                    visible.add(range);
+                }
                 if (view.deficit()) {
                     deficits.add(gridId);
                 }

@@ -1,0 +1,43 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(process.argv[2]);
+function read(name) {
+    const lines = fs.readFileSync(path.join(root, name + '.csv'), 'utf8').trim().split(/\r?\n/);
+    const fields = lines.shift().split(',');
+    return lines.map(line => {
+        const cols = line.split(',');
+        if (cols.length !== fields.length) throw Error('Malformed ' + name + ' sample');
+        return Object.fromEntries(fields.map((key, i) => [key, isNaN(+cols[i]) ? cols[i] : +cols[i]]));
+    });
+}
+const stages = read('stages'), frames = read('frames'), ticks = read('ticks');
+const fmt = x => Number(x.toFixed(4));
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const p = (a, q) => a[Math.ceil(a.length * q) - 1];
+const times = (samples, key) => samples.map(s => s[key] / 1e6).sort((a, b) => a - b);
+if (!stages.length) throw Error('No complete stages');
+const rows = stages.map(s => {
+    const f = frames.filter(x => x.stage === s.stage);
+    const t = ticks.filter(x => x.stage === s.stage && x.end_ns > s.start_ns && x.end_ns <= s.end_ns);
+    if (f.length !== s.samples || !f.length || t.length < 2) throw Error('Incomplete stage ' + s.stage);
+    const valid = s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
+        x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
+        x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (['links','full'].includes(s.display) ? s.n : 0));
+    const frame = times(f, 'frame_ns'), tick = times(t, 'tick_ns');
+    const seconds = (s.end_ns - s.start_ns) / 1e9;
+    const fps = f.length / seconds, tps = (t.length - 1) * 1e9 / (t.at(-1).end_ns - t[0].end_ns);
+    const steady = fps >= 60 && tps >= 19.95 && p(frame, .99) <= 33 && p(tick, .99) <= 50;
+    return {stage:s.stage, n:s.n, layers:s.layers, movers:s.movers, pitch:s.pitch, display:s.display, seconds:fmt(seconds),
+        frames:f.length, fps:fmt(fps), frame_p95:fmt(p(frame,.95)), frame_p99:fmt(p(frame,.99)), frame_max:fmt(frame.at(-1)),
+        extract_ms:fmt(mean(times(f,'extract_ns'))), ticks:t.length, tps:fmt(tps), mspt:fmt(mean(tick)),
+        tick_p95:fmt(p(tick,.95)), tick_p99:fmt(p(tick,.99)), tick_max:fmt(tick.at(-1)), move_ms:fmt(mean(times(t,'move_ns'))),
+        initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6, valid, steady:valid && steady};
+});
+const columns = Object.keys(rows[0]);
+const write = (name, lines) => fs.writeFileSync(path.join(root, '..', name), lines.join('\n') + '\n');
+write('game.csv', [columns.join(','), ...rows.map(x => Object.values(x).join(','))]);
+write('report.md', ['# 电网压测（时间单位 ms）', '', columns.join(' | '), columns.map(() => '---').join('|'),
+    ...rows.map(x => Object.values(x).join(' | '))]);
+console.table(rows.map(({n,layers,movers,display,fps,frame_p99,tps,tick_p99,steady,valid}) =>
+    ({n,layers,movers,display,fps,frame_p99,tps,tick_p99,steady,valid})));
+if (rows.some(x => !x.valid)) throw Error('Incomplete tracking, motion or rendering. See raw samples.');
