@@ -37,8 +37,9 @@ public final class AnvilPowerTest {
 
     // 三种附件都不写入存档：服务端拓扑、跟踪者收到的显示数据、当前客户端世界内的范围源。
     static final AttachmentEntry<PowerNetwork> NETWORK = REGISTRUM.attachment("network", PowerNetwork::new).register();
-    static final AttachmentEntry<GridView> GRID_VIEW = REGISTRUM.attachment("grid_view", () -> GridView.EMPTY)
-        .sync(GridView.STREAM_CODEC).register();
+    static final AttachmentEntry<GridAttachment> GRID_VIEW = REGISTRUM
+        .attachment("grid_view", () -> new GridAttachment(GridView.EMPTY))
+        .sync(GridAttachment.STREAM_CODEC).register();
     public static final AttachmentEntry<Set<RangeSource>> SOURCES = REGISTRUM.<Set<RangeSource>>attachment(
         "range_sources", () -> new LinkedHashSet<>()).register();
 

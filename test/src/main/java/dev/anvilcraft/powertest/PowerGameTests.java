@@ -27,6 +27,7 @@ public final class PowerGameTests {
             "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
             "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
             "drone_crosses_boundary", PowerGameTests::droneCrossesBoundary,
+            "display_snapshot", PowerGameTests::displaySnapshot,
             "resume_tracking", PowerGameTests::resumeTracking,
             "mobile_relay", PowerGameTests::mobileRelay,
             "link_relays", PowerGameTests::linkRelays
@@ -164,6 +165,26 @@ public final class PowerGameTests {
                 test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
                 test.succeed();
             });
+        });
+    }
+
+    public static void displaySnapshot(GameTestHelper test) {
+        var pos = new BlockPos(4, 2, 4);
+        test.setBlock(pos, AnvilPowerTest.GENERATOR.get());
+        test.setBlock(pos.east(2), AnvilPowerTest.RELAY.get());
+        test.runAfterDelay(3, () -> {
+            var generator = test.getBlockEntity(pos, DeviceBlockEntity.class);
+            var relay = test.getBlockEntity(pos.east(2), DeviceBlockEntity.class);
+            final var first = generator.view();
+            var slot = generator.getData(AnvilPowerTest.GRID_VIEW);
+            test.assertTrue(slot != relay.getData(AnvilPowerTest.GRID_VIEW), "同一电网的方块不能共享可变槽位");
+            generator.adjustGenerator(false);
+            generator.adjustGenerator(true);
+            test.assertTrue(generator.getData(AnvilPowerTest.GRID_VIEW) == slot, "显示更新不应替换附件");
+            test.assertTrue(first.orientation() == 0 && first.lit(), "先前读到的快照不能被后续操作修改");
+            test.assertTrue(generator.view().orientation() == 1 && !generator.view().lit(), "朝向或关闭状态未同步");
+            test.assertTrue(relay.view().orientation() == 0 && !relay.view().lit(), "同网中继只应同步供电状态");
+            test.succeed();
         });
     }
 
