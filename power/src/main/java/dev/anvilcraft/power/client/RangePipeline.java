@@ -23,13 +23,16 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 
 /// Minecraft 原生管线上的解析外壳绘制器。每个渲染上下文持有一个实例，所有 GPU 操作都在渲染线程执行。
 public final class RangePipeline implements AutoCloseable {
     private static final RenderPipeline CLASSIC = build(null);
     private static final Map<OitStage, RenderPipeline> OIT = new EnumMap<>(OitStage.class);
+    private final List<SurfaceCandidates> candidates = new ArrayList<>();
     private @Nullable GpuBuffer storage;
     private ByteBuffer staging = ByteBuffer.allocate(0);
     private int count;
@@ -73,6 +76,7 @@ public final class RangePipeline implements AutoCloseable {
             this.count += batch.ranges().size();
         }
         if (this.count == 0) {
+            this.candidates.clear();
             return;
         }
         int bytes = SurfaceWriter.bytes(this.count);
@@ -93,12 +97,33 @@ public final class RangePipeline implements AutoCloseable {
         buffer.putFloat(60, (float) (u - Math.floor(u)));
         buffer.putFloat(12, this.count);
         SurfaceWriter writer = new SurfaceWriter(buffer, pos, this.count);
+        int slot = 0;
         for (var batch : frame.surfaces) {
-            writer.write(batch);
+            int size = batch.ranges().size();
+            if (size < 128) {
+                writer.write(batch);
+            } else {
+                writer.write(batch, this.candidates(slot++, size));
+            }
+        }
+        while (this.candidates.size() > slot) {
+            this.candidates.removeLast();
         }
         buffer.limit(writer.writtenBytes());
         RenderSystem.getDevice().createCommandEncoder().writeToBuffer(this.storage.slice(0, buffer.limit()), buffer);
         this.uploaded = true;
+    }
+
+    // 按本帧大网的顺序借用工作区。相邻帧的批次可换序，命中条件只依赖代理的边界和树形。
+    private SurfaceCandidates candidates(int slot, int size) {
+        if (slot == this.candidates.size()) {
+            this.candidates.add(new SurfaceCandidates(size));
+        }
+        int capacity = this.candidates.get(slot).capacity();
+        if (capacity < size || capacity > 4 * size) {
+            this.candidates.set(slot, new SurfaceCandidates(size + size / 4));
+        }
+        return this.candidates.get(slot);
     }
 
     /// 在普通透明通道或每个 OIT 子通道内绘制，不修改深度缓冲区。
@@ -128,6 +153,7 @@ public final class RangePipeline implements AutoCloseable {
     @Override
     public void close() {
         this.finish();
+        this.candidates.clear();
         if (this.storage != null) {
             this.storage.close();
             this.storage = null;

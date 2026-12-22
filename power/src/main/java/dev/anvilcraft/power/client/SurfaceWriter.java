@@ -5,16 +5,17 @@ import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 
 /// 以 RGBA32F 编排：四个头部向量，每体七个向量，每个深度优先树节点两个向量。
 /// 叶节点以负数编码体下标，内部节点记录不命中时的下一个节点，片元着色器无需栈。
 final class SurfaceWriter {
-    private static final int STRIDE = 7;
-    private static final int LOCAL_BUDGET = 32;
+    static final int STRIDE = 7;
+    static final int LOCAL_BUDGET = 32;
     private static final int MAX_LOCAL = 64;
-    private static final float MARGIN = 1.5f;
+    static final float MARGIN = 1.5f;
     private final int[] indirect = new int[MAX_LOCAL];
     private int local;
     private final ByteBuffer buffer;
@@ -36,19 +37,32 @@ final class SurfaceWriter {
     }
 
     void write(SurfaceBatch batch) {
+        this.write(batch, null);
+    }
+
+    void write(SurfaceBatch batch, @Nullable SurfaceCandidates candidates) {
         this.root = this.cursor;
         this.limit = this.root + 4 * batch.ranges().size() - 2;
         int first = this.body;
         this.node(batch, 0, batch.ranges().size());
+        if (candidates != null && !candidates.prepare(this.buffer, 4 + STRIDE * first, this.body - first, this.root, this.limit)) {
+            candidates = null;
+        }
         for (int i = first; i < this.body; i++) {
             int start = 4 + STRIDE * i;
-            this.gather(start);
+            int leaf = i - first;
+            if (candidates != null && candidates.length(leaf) >= 0) {
+                int from = candidates.offset(leaf);
+                this.gather(start, candidates, from, from + candidates.length(leaf));
+            } else {
+                this.gather(start, null, this.root, this.limit);
+            }
         }
     }
 
     // 每体三个轴向量的 w 分别记录局部表的起点、球与间接项的分界、终点。零起点使用完整树。
     // 共享全帧预算，允许边缘处比内层多用一些槽。表不完整时不提交任何部分结果。
-    private void gather(int start) {
+    private void gather(int start, @Nullable SurfaceCandidates candidates, int position, int stop) {
         this.put(start + 2, 3, 0);
         if (this.get(start + 5, 0) > this.get(start + 6, 0)) {
             return;
@@ -63,15 +77,22 @@ final class SurfaceWriter {
         final float v = this.get(start + 6, 1) + MARGIN;
         final float w = this.get(start + 6, 2) + MARGIN;
         int next = this.local;
-        int node = this.root;
-        while (node < this.limit) {
+        while (position < stop) {
+            int node;
+            if (candidates == null) {
+                node = position;
+                position += 2;
+            } else {
+                node = this.root + candidates.node(position++);
+            }
             int tag = (int) this.get(node, 3);
             if (this.get(node, 0) > u || this.get(node, 1) > v || this.get(node, 2) > w
                 || this.get(node + 1, 0) < x || this.get(node + 1, 1) < y || this.get(node + 1, 2) < z) {
-                node = tag > 0 ? tag : node + 2;
+                if (tag > 0) {
+                    position = tag;
+                }
                 continue;
             }
-            node += 2;
             if (tag >= 0 || -tag == start) {
                 continue;
             }
@@ -80,10 +101,14 @@ final class SurfaceWriter {
             }
             int other = -tag;
             if (sphere && this.get(other, 3) > 0 && !this.sameCenter(start, other)) {
-                this.buffer.put(next++ * 16, this.buffer, other * 16, 16);
+                // 逐个复制 RGBA32F 向量，不为每个邻球启动一次缓冲区批量复制。
+                int address = other * 16;
+                this.buffer.putLong(next * 16, this.buffer.getLong(address));
+                this.buffer.putLong(next * 16 + 8, this.buffer.getLong(address + 8));
+                next++;
             } else {
                 // 盒子、重合球需要完整的基轴或稳定的顺序，保留原叶节点地址。
-                this.indirect[count++] = node - 2;
+                this.indirect[count++] = node;
             }
         }
         this.put(start + 2, 3, this.local);
