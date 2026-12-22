@@ -17,7 +17,10 @@ neoForge.runs.configureEach { run ->
     run.loadedMods.set([run.name == 'perfClient' ? harness : normal])
 }
 def preparePerf = tasks.register('preparePerf', Copy) {
+    def oit = project.findProperty('perf.oit') ?: 'false'
+    inputs.property('oit', oit)
     from 'src/perf/options.txt'
+    filter { line -> line.startsWith('improvedTransparency:') ? "improvedTransparency:$oit" : line }
     into game
 }
 neoForge.runs.create('perfClient') {
@@ -26,8 +29,12 @@ neoForge.runs.create('perfClient') {
     gameDirectory = game
     taskBefore preparePerf
     systemProperty 'power.run', game.absolutePath
-    ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display', 'seed', 'amplitude'].each { key ->
+    ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display',
+        'seed', 'amplitude', 'control', 'reload', 'oit'].each { key ->
         if (project.hasProperty("perf.$key")) systemProperty "power.$key", project.property("perf.$key").toString()
+    }
+    if (project.hasProperty('perf.jfr')) {
+        jvmArgument "-XX:StartFlightRecording=filename=${new File(work, 'game.jfr')},settings=profile,dumponexit=true"
     }
     jvmArgument '-Xmx3200m'
     jvmArgument '-Xms768m'
@@ -39,6 +46,9 @@ tasks.register('perfCore', JavaExec) {
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     mainClass = 'dev.anvilcraft.powertest.CoreBench'
     maxHeapSize = '2304m'
+    if (project.hasProperty('perf.jfr')) {
+        jvmArgs "-XX:StartFlightRecording=filename=${new File(work, 'core.jfr')},settings=profile,dumponexit=true"
+    }
     args work.absolutePath
 }
 tasks.register('perfReport', Exec) {

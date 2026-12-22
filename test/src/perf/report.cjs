@@ -26,7 +26,7 @@ const rows = stages.map(s => {
     const ages = f.map(x => x.age).sort((a,b) => a - b);
     const valid = s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
         x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
-        x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n : 0) &&
+        x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
         x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
     const frame = times(f, 'frame_ns'), tick = times(t, 'tick_ns');
     const seconds = (s.end_ns - s.start_ns) / 1e9;
@@ -39,7 +39,7 @@ const rows = stages.map(s => {
         edges_min:edges[0], edges_max:edges.at(-1), age_p99:p(ages,.99), age_max:ages.at(-1),
         initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6,
         host_ms:s.host_ns/1e6, commit_ms:(s.setup_ns - s.host_ns)/1e6, detach_ms:s.detach_ns/1e6, attach_ms:s.attach_ns/1e6,
-        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, valid, steady:valid && steady};
+        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid, steady:valid && steady};
 });
 const columns = Object.keys(rows[0]);
 const write = (name, lines) => fs.writeFileSync(path.join(root, '..', name), lines.join('\n') + '\n');

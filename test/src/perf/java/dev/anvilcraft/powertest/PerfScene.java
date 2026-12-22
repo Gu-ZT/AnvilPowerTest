@@ -42,6 +42,14 @@ record PerfScene(int width, int depth, int layers, int pitch, int moving, String
             case "custom" -> result.add(new PerfScene(Integer.getInteger("power.width", 8), Integer.getInteger("power.depth", 8),
                 Integer.getInteger("power.layers", 1), Integer.getInteger("power.pitch", 16), Integer.getInteger("power.moving", 8),
                 mode, seconds));
+            case "chunks" -> {
+                int layers = Integer.getInteger("power.layers", 2);
+                result.add(new PerfScene(64 / layers, 32, layers, 8, 512, "full", seconds));
+            }
+            case "mixed" -> {
+                result.add(new PerfScene(8, 8, 1, 8, 8, "full", seconds));
+                result.add(new PerfScene(32, 32, 2, 8, 512, "full", seconds));
+            }
             case "acceptance" -> {
                 for (int i = 0; i < Integer.getInteger("power.repeats", 3); i++) {
                     result.add(new PerfScene(64, 32, 1, 8, 512, mode, seconds));

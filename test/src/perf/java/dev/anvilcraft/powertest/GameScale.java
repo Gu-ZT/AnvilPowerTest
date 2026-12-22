@@ -1,6 +1,7 @@
 package dev.anvilcraft.powertest;
 
 import dev.anvilcraft.powertest.client.PowerRangeRenderEvents;
+import net.minecraft.client.GraphicsPreset;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.core.BlockPos;
@@ -53,6 +54,8 @@ public final class GameScale {
     private static int delay;
     private static boolean started;
     private static boolean ready;
+    private static boolean reload;
+    private static boolean reloading;
     private static PrintWriter stages;
     private static PrintWriter frames;
     private static PrintWriter ticks;
@@ -95,7 +98,13 @@ public final class GameScale {
                 throw new IllegalStateException("Requires the isolated perf run directory");
             }
             started = true;
-            boolean baseline = "baseline".equals(System.getProperty("power.suite"));
+            if (ChunkProbe.ENABLED) {
+                ChunkProbe.begin();
+            }
+            final boolean baseline = "baseline".equals(System.getProperty("power.suite"));
+            mc.options.applyGraphicsPreset(GraphicsPreset.FANCY);
+            mc.options.improvedTransparency().set(Boolean.getBoolean("power.oit"));
+            System.out.println("PERF OIT " + mc.options.improvedTransparency().get());
             mc.options.renderDistance().set(baseline ? 16 : 22);
             mc.options.simulationDistance().set(baseline ? 12 : 20);
             PowerDrone.radius = Double.parseDouble(System.getProperty("power.radius", "32"));
@@ -108,9 +117,9 @@ public final class GameScale {
                 moves++;
             };
             frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,width,height,iconified,edges,surfaces,age");
-            ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns");
+            ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
-                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns");
+                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes");
             String world = "Perf-" + System.currentTimeMillis();
             var settings = new LevelSettings(world, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
@@ -121,6 +130,14 @@ public final class GameScale {
         if (quit) {
             mc.stop();
             return;
+        }
+        if (reload) {
+            reload = false;
+            mc.reloadResourcePacks().thenRunAsync(() -> {
+                System.out.println("PERF RELOADED");
+                request = 2;
+                reloading = false;
+            }, mc);
         }
         if (mc.level != null && mc.player != null && mc.gui.screen() == null && mc.gui.overlay() == null) {
             if (!ready) {
@@ -136,6 +153,9 @@ public final class GameScale {
     public static void pre(ServerTickEvent.Pre event) {
         moves = 0;
         moveTime = 0;
+        if (MixedProbe.ENABLED && active > 0) {
+            MixedProbe.rotate();
+        }
     }
 
     @SubscribeEvent
@@ -145,6 +165,13 @@ public final class GameScale {
             return;
         }
         var level = server.overworld();
+        if (ChunkProbe.ENABLED && serverStage == 1) {
+            if (ChunkProbe.tick(level, moves)) {
+                ticks.close();
+                quit = true;
+            }
+            return;
+        }
         if (request >= 0) {
             serverStage = request;
             request = -1;
@@ -164,6 +191,9 @@ public final class GameScale {
             }
             detachTime = 0;
             attachTime = 0;
+            if (ChunkProbe.ENABLED) {
+                ChunkProbe.resetFrames();
+            }
             setupStart = System.nanoTime();
             level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
                 setup(level, SCENES.get(serverStage));
@@ -175,7 +205,7 @@ public final class GameScale {
             return;
         }
         // 放置与电网接入分开计量。保留原来的整场摆放突发，并在全部真实宿主就绪后再整网拔插。
-        if (settle > 0 && serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
+        if (!MixedProbe.ENABLED && settle > 0 && serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
             if (settle == 25) {
                 detachTime = switchAll(level, false);
             } else if (settle == 24) {
@@ -191,7 +221,8 @@ public final class GameScale {
                 n = level.getData(AnvilPowerTest.NETWORK).at(point).stream().mapToInt(grid -> grid.size()).max().orElse(0);
             }
             System.out.println("PERF READY " + serverStage + " size=" + n + " moves=" + moves);
-            if (n != SCENES.get(serverStage).count()) {
+            int load = MixedProbe.ENABLED && serverStage > 0 ? 1 : 0;
+            if (n != SCENES.get(serverStage).count() + load) {
                 throw new IllegalStateException("Unexpected network size " + n);
             }
             active = serverStage;
@@ -200,7 +231,11 @@ public final class GameScale {
         if (active >= 0) {
             long[] times = server.getTickTimesNanos();
             long duration = times[server.getTickCount() % times.length];
-            ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime);
+            ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime
+                + "," + server.getTickCount());
+            if (duration >= 100_000_000L) {
+                System.out.println("PERF SPIKE tick=" + server.getTickCount() + " total=" + duration / 1e6 + " move=" + moveTime / 1e6);
+            }
         }
     }
 
@@ -258,9 +293,13 @@ public final class GameScale {
         DRONES.forEach(PowerDrone::discard);
         DRONES.clear();
         for (BlockPos pos : BLOCKS) {
-            if (!fixed.contains(pos)) {
+            if (MixedProbe.ENABLED || !fixed.contains(pos)) {
                 level.removeBlock(pos, false);
             }
+        }
+        if (MixedProbe.ENABLED) {
+            BLOCKS.clear();
+            level.removeBlock(BlockPos.ZERO, false);
         }
         BLOCKS.retainAll(fixed);
         for (BlockPos pos : places) {
@@ -270,6 +309,9 @@ public final class GameScale {
                     device.attach();
                 }
             }
+        }
+        if (MixedProbe.ENABLED) {
+            MixedProbe.setup(level, places.stream().filter(fixed::contains).toList(), scene.count());
         }
         for (int i = 0; i < scene.moving(); i++) {
             Vec3 base = Vec3.atCenterOf(eligible.get(i));
@@ -289,6 +331,9 @@ public final class GameScale {
     public static void beforeExtract(ExtractLevelRenderStateEvent event) {
         extracted = active;
         String mode = extracted < 0 ? "off" : SCENES.get(extracted).display();
+        if (ChunkProbe.ENABLED && extracted < 0) {
+            mode = "full";
+        }
         PowerRangeRenderEvents.showLinks = mode.equals("full") || mode.equals("links");
         PowerRangeRenderEvents.showRanges = mode.equals("full") || mode.equals("shell");
         var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
@@ -317,9 +362,12 @@ public final class GameScale {
     public static void frame(RenderFrameEvent.Post event) {
         long now = System.nanoTime();
         long interval = now - last;
+        if (ChunkProbe.ENABLED && last > 0) {
+            ChunkProbe.frame(interval, tracked);
+        }
         last = now;
         int id = extracted;
-        if (id < 0 || id != active || quit || request >= 0) {
+        if (id < 0 || id != active || quit || reloading || request >= 0) {
             return;
         }
         if (frameStage != id) {
@@ -364,7 +412,10 @@ public final class GameScale {
             String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
                 + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
                 + mc.getFramerateLimitTracker().getThrottleReason() + "," + hostTime + "," + detachTime + "," + attachTime + ","
-                + warmMax + "," + linksReady;
+                + warmMax + "," + linksReady + "," + MixedProbe.boxes(scene.count());
+            System.out.println("PERF DRAW " + id + " oit=" + mc.options.improvedTransparency().get()
+                + " passes=" + PowerRangeRenderEvents.oitPasses + " preset=" + mc.options.graphicsPreset().get()
+                + " vsync=" + mc.options.enableVsync().get());
             stages.println(line);
             stages.flush();
             frames.flush();
@@ -373,7 +424,12 @@ public final class GameScale {
                 stages.close();
                 frames.close();
             }
-            request = id + 1;
+            if (id == 1 && id + 1 < SCENES.size() && Boolean.getBoolean("power.reload")) {
+                reloading = true;
+                reload = true;
+            } else {
+                request = id + 1;
+            }
         }
     }
 }

@@ -96,6 +96,53 @@ public final class CoreBench {
             triangulation[i] = System.nanoTime() - begin;
         }
         write(out, "triangulate", n, layers, pitch, moving, triangulation, edges);
+        final long[] attach = new long[8];
+        final long[] detach = new long[8];
+        final long[] power = new long[8];
+        for (int repeat = -1; repeat < attach.length; repeat++) {
+            events = 0;
+            long begin = System.nanoTime();
+            network.batch(batch -> {
+                for (var port : ports) {
+                    port.close();
+                }
+            });
+            if (repeat >= 0) {
+                detach[repeat] = System.nanoTime() - begin;
+            }
+            if (events != n || !network.at(base[0]).isEmpty()) {
+                throw new IllegalStateException("Incomplete batch removal");
+            }
+            events = 0;
+            begin = System.nanoTime();
+            network.batch(batch -> {
+                for (int i = 0; i < n; i++) {
+                    ports[i] = batch.connect(points.get(i), Power.IDLE, (port, old, next) -> events++);
+                }
+            });
+            if (repeat >= 0) {
+                attach[repeat] = System.nanoTime() - begin;
+            }
+            if (events != n || ports[0].state().size() != n) {
+                throw new IllegalStateException("Incomplete batch connection");
+            }
+            events = 0;
+            begin = System.nanoTime();
+            network.batch(batch -> {
+                for (var port : ports) {
+                    batch.setPower(port, new Power(1, 2));
+                }
+            });
+            if (repeat >= 0) {
+                power[repeat] = System.nanoTime() - begin;
+            }
+            if (events != n || ports[0].state().balance() != -n) {
+                throw new IllegalStateException("Incorrect batch accounting");
+            }
+        }
+        write(out, "attach_batch", n, layers, pitch, 0, attach, n);
+        write(out, "detach_batch", n, layers, pitch, 0, detach, n);
+        write(out, "power_batch", n, layers, pitch, 0, power, n);
     }
 
     private static void write(PrintWriter out, String kind, int n, int layers, int pitch, int moving, long[] data, long count) {
