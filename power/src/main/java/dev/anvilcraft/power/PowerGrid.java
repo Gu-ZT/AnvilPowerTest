@@ -7,11 +7,16 @@ import java.util.Set;
 /// 在同一分量内共享成员与最新状态；已经发布的快照本身不可变。
 final class PowerGrid {
     static final PowerGrid DETACHED = new PowerGrid(GridState.DISCONNECTED);
-    final Set<PowerPort> members = new LinkedHashSet<>();
+    final Set<PowerPort> members;
     private final Set<PowerPort> detailed = new LinkedHashSet<>();
     GridState state;
 
     PowerGrid(GridState state) {
+        this(state, new LinkedHashSet<>());
+    }
+
+    PowerGrid(GridState state, Set<PowerPort> members) {
+        this.members = members;
         this.state = state;
     }
 

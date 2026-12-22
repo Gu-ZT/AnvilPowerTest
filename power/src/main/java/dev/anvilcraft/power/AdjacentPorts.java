@@ -2,6 +2,7 @@ package dev.anvilcraft.power;
 
 import java.util.AbstractList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.RandomAccess;
 
@@ -28,6 +29,31 @@ final class AdjacentPorts extends AbstractList<PowerPort> implements RandomAcces
     @Override
     public int size() {
         return this.count;
+    }
+
+    // 空图重建分为两遍。第一遍只保存先前端口，累计各端点的最终度，不需要扩容。
+    void stage(List<PowerPort> earlier) {
+        this.entries = earlier.toArray(EMPTY);
+        this.count = this.entries.length;
+        for (PowerPort other : this.entries) {
+            other.neighbors.count++;
+        }
+    }
+
+    // 必须与第一遍同序。前驱数组已经定长，其尾部为后继反向边留有确切数量的空槽。
+    void complete(PowerPort owner) {
+        int earlier = this.entries.length;
+        if (this.count > earlier) {
+            this.entries = Arrays.copyOf(this.entries, this.count);
+        }
+        this.reverse = new int[this.count];
+        this.count = earlier;
+        for (int i = 0; i < earlier; i++) {
+            AdjacentPorts other = this.entries[i].neighbors;
+            this.reverse[i] = other.count;
+            other.entries[other.count] = owner;
+            other.reverse[other.count++] = i;
+        }
     }
 
     static void link(PowerPort a, PowerPort b) {

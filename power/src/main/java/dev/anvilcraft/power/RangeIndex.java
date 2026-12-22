@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedSet;
 import java.util.Set;
 
 /// 中心分层索引。工作区只在世界线程内使用；交还控制权给监听器前已经完成邻接更新。
@@ -55,6 +56,38 @@ final class RangeIndex {
         for (RangeLayer layer : this.layers.values()) {
             layer.collect(bounds, source, this.hits);
         }
+    }
+
+    // 只有索引已空、所有最终端口都在本批中时，才能一次确定每个端口的度。
+    // 返回 true 表示同时证明了全网连通；false 仍需按分量搜索，不代表网络已断开。
+    boolean insertBatch(SequencedSet<PowerPort> ports, Set<PowerGrid> affected) {
+        if (this.layers.isEmpty() && ports.size() >= 64) {
+            double side = side(ports.getFirst().range());
+            if (sameSphereLayer(ports, side)) {
+                RangeLayer layer = new RangeLayer(side);
+                this.layers.put(side, layer);
+                return layer.buildSpheres(ports, this.hits);
+            }
+        }
+        for (PowerPort port : ports) {
+            if (port.reindex) {
+                this.insert(port, affected);
+                port.reindex = false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameSphereLayer(Set<PowerPort> ports, double side) {
+        if (!Double.isFinite(side)) {
+            return false;
+        }
+        for (PowerPort port : ports) {
+            if (!(port.range() instanceof Sphere) || side(port.range()) != side) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // 新增和批量重建时，端口已不在索引且旧边已移除；每对端点只访问一次，不做差分和删边证明。

@@ -3,9 +3,11 @@ package dev.anvilcraft.power;
 import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedSet;
 
 /// 同一层中所有形状的轴向半径都不超过单元边长的一半。只扩张查询，不重复存储形状。
 final class RangeLayer {
@@ -14,6 +16,51 @@ final class RangeLayer {
 
     RangeLayer(double side) {
         this.side = side;
+    }
+
+    // 单层球网：半径均不超过单元边长的一半，中心相隔两格及以上不可能严格相交。
+    // 先确定非空桶，再按提交顺序只与之前的端口连边。邻桶列表在本次构建后立即释放。
+    boolean buildSpheres(SequencedSet<PowerPort> ports, List<PowerPort> hits) {
+        for (PowerPort port : ports) {
+            this.cells.computeIfAbsent(RangeCell.of(port.position(), this.side), ignored -> new RangeBucket());
+        }
+        PowerPort first = ports.getFirst();
+        boolean connected = true;
+        Map<RangeCell, List<RangeBucket>> nearby = new HashMap<>();
+        for (PowerPort port : ports) {
+            RangeCell cell = RangeCell.of(port.position(), this.side);
+            for (RangeBucket bucket : nearby.computeIfAbsent(cell, this::nearby)) {
+                bucket.collect(port, hits);
+            }
+            // 除首个端口外，每个新端口都与某个前驱相交，便可归纳证明整批连通。
+            if (port != first && hits.isEmpty()) {
+                connected = false;
+            }
+            port.neighbors.stage(hits);
+            hits.clear();
+            this.cells.get(cell).add(port);
+        }
+        for (PowerPort port : ports) {
+            port.neighbors.complete(port);
+            port.reindex = false;
+        }
+        return connected;
+    }
+
+    private List<RangeBucket> nearby(RangeCell cell) {
+        List<RangeBucket> buckets = new ArrayList<>();
+        // 使用 long 循环，饱和到 int 极值时既不绕回也不重复查询同一单元。
+        for (long x = Math.max(Integer.MIN_VALUE, cell.x() - 1L); x <= Math.min(Integer.MAX_VALUE, cell.x() + 1L); x++) {
+            for (long y = Math.max(Integer.MIN_VALUE, cell.y() - 1L); y <= Math.min(Integer.MAX_VALUE, cell.y() + 1L); y++) {
+                for (long z = Math.max(Integer.MIN_VALUE, cell.z() - 1L); z <= Math.min(Integer.MAX_VALUE, cell.z() + 1L); z++) {
+                    RangeBucket bucket = this.cells.get(new RangeCell((int) x, (int) y, (int) z));
+                    if (bucket != null) {
+                        buckets.add(bucket);
+                    }
+                }
+            }
+        }
+        return buckets;
     }
 
     void add(RangeCell cell, PowerPort port) {

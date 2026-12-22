@@ -86,7 +86,7 @@ public final class PowerNetwork {
             return;
         }
         Set<PowerGrid> grids = new LinkedHashSet<>();
-        Set<PowerPort> affected = new LinkedHashSet<>();
+        var affected = new LinkedHashSet<PowerPort>();
         batch.changes.forEach((port, pending) -> {
             boolean adding = port.grid() == PowerGrid.DETACHED;
             port.reindex = adding || pending.closing || !port.range().equals(pending.range);
@@ -111,15 +111,16 @@ public final class PowerNetwork {
         batch.changes.forEach((port, pending) -> {
             if (pending.closing) {
                 port.assign(PowerGrid.DETACHED, this.notifications);
+                port.reindex = false;
             } else {
                 port.apply(pending);
                 affected.add(port);
-                if (port.reindex) {
-                    this.index.insert(port, grids);
-                }
             }
-            port.reindex = false;
         });
+        if (this.index.insertBatch(affected, grids)) {
+            this.publishConnected(affected);
+            return;
+        }
         for (PowerGrid grid : grids) {
             for (PowerPort port : grid.members) {
                 if (port.grid() != PowerGrid.DETACHED) {
@@ -248,6 +249,21 @@ public final class PowerNetwork {
         grid.publish(new GridState(id, grid.members.size(), generation, demand), this.notifications);
     }
 
+    private void publishConnected(Set<PowerPort> members) {
+        long id = Long.MAX_VALUE;
+        long generation = 0;
+        long demand = 0;
+        for (PowerPort port : members) {
+            id = Math.min(id, port.id());
+            generation += port.power().generation();
+            demand += port.power().demand();
+        }
+        PowerGrid grid = new PowerGrid(new GridState(id, members.size(), generation, demand), members);
+        for (PowerPort port : members) {
+            grid.assignMember(port, this.notifications);
+        }
+    }
+
     private void rebuild(Set<PowerPort> remaining) {
         for (PowerPort port : remaining) {
             port.pendingSearch = true;
@@ -260,19 +276,13 @@ public final class PowerNetwork {
     }
 
     private void rebuildComponent(PowerPort first) {
-        PowerGrid grid = new PowerGrid(GridState.DISCONNECTED);
+        Set<PowerPort> members = new LinkedHashSet<>();
         ArrayDeque<PowerPort> queue = new ArrayDeque<>();
         first.pendingSearch = false;
         queue.add(first);
-        long id = first.id();
-        long generation = 0;
-        long demand = 0;
         while (!queue.isEmpty()) {
             PowerPort port = queue.removeFirst();
-            grid.members.add(port);
-            id = Math.min(id, port.id());
-            generation += port.power().generation();
-            demand += port.power().demand();
+            members.add(port);
             for (int i = 0; i < port.neighbors.size(); i++) {
                 PowerPort neighbor = port.neighbors.get(i);
                 if (neighbor.pendingSearch) {
@@ -281,10 +291,7 @@ public final class PowerNetwork {
                 }
             }
         }
-        grid.state = new GridState(id, grid.members.size(), generation, demand);
-        for (PowerPort member : grid.members) {
-            grid.assignMember(member, this.notifications);
-        }
+        this.publishConnected(members);
     }
 
     private void commitPower(PowerBatch batch) {
