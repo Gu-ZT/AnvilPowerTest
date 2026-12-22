@@ -8,6 +8,20 @@ sourceSets {
 def work = layout.buildDirectory.dir('perf').get().asFile
 def game = new File(work, 'run')
 def normal = neoForge.mods.anvilpowertest
+// Only the isolated run sees the overlay. Never instrument the game or the library in published jars.
+boolean trace = project.findProperty('perf.trace') == 'true'
+tasks.named('processPerfResources') {
+    inputs.property('trace', trace)
+    from('src/main/resources/META-INF/neoforge.mods.toml') {
+        into 'META-INF'
+        filter { line ->
+            if (trace && line == 'config="anvilpowertest.mixins.json"') {
+                return line + '\n\n[[mixins]]\nconfig="anvilpowertrace.mixins.json"'
+            }
+            return line
+        }
+    }
+}
 def harness = neoForge.mods.create('perfHarness') {
     sourceSet sourceSets.main
     sourceSet project(':power').sourceSets.main
@@ -28,6 +42,7 @@ neoForge.runs.create('perfClient') {
     sourceSet = sourceSets.perf
     gameDirectory = game
     taskBefore preparePerf
+    systemProperty 'power.trace', trace.toString()
     systemProperty 'power.run', game.absolutePath
     ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display',
         'seed', 'amplitude', 'control', 'reload', 'oit'].each { key ->

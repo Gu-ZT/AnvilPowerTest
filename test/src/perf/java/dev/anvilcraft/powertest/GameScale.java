@@ -102,6 +102,9 @@ public final class GameScale {
                 throw new IllegalStateException("Requires the isolated perf run directory");
             }
             started = true;
+            if (PerfTrace.ENABLED) {
+                PerfTrace.open();
+            }
             if (ChunkProbe.ENABLED) {
                 ChunkProbe.begin();
             }
@@ -171,8 +174,12 @@ public final class GameScale {
             return;
         }
         var level = server.overworld();
+        if (PerfTrace.ENABLED) {
+            PerfTrace.record(server, serverStage);
+        }
         if (ChunkProbe.ENABLED && serverStage == 1) {
             if (ChunkProbe.tick(level, moves)) {
+                PerfTrace.close();
                 ticks.close();
                 quit = true;
             }
@@ -184,6 +191,7 @@ public final class GameScale {
             active = -1;
             ticks.flush();
             if (serverStage == SCENES.size()) {
+                PerfTrace.close();
                 ticks.close();
                 System.out.println("PERF COMPLETE");
                 quit = true;
@@ -200,9 +208,12 @@ public final class GameScale {
             if (ChunkProbe.ENABLED) {
                 ChunkProbe.resetFrames();
             }
+            PerfTrace.label("setup");
             setupStart = System.nanoTime();
             level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
+                PerfTrace.HOST.begin();
                 setup(level, SCENES.get(serverStage));
+                PerfTrace.HOST.end();
                 hostTime = System.nanoTime() - setupStart;
             });
             setupTime = System.nanoTime() - setupStart;
@@ -248,6 +259,7 @@ public final class GameScale {
     }
 
     private static long switchAll(ServerLevel level, boolean connect) {
+        PerfTrace.label(connect ? "attach" : "detach");
         long before = System.nanoTime();
         level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
             for (var pos : BLOCKS) {
@@ -298,6 +310,7 @@ public final class GameScale {
         if (BLOCKS.equals(fixed) && DRONES.size() == scene.moving()) {
             return;
         }
+        PerfTrace.BLOCKS.begin();
         DRONES.forEach(PowerDrone::discard);
         DRONES.clear();
         for (BlockPos pos : BLOCKS) {
@@ -321,6 +334,8 @@ public final class GameScale {
         if (MixedProbe.ENABLED) {
             MixedProbe.setup(level, places.stream().filter(fixed::contains).toList(), scene.count());
         }
+        PerfTrace.BLOCKS.end();
+        PerfTrace.DRONES.begin();
         for (int i = 0; i < scene.moving(); i++) {
             Vec3 base = Vec3.atCenterOf(eligible.get(i));
             int phase = (37 * i) % 160;
@@ -333,6 +348,7 @@ public final class GameScale {
             }
             DRONES.add(drone);
         }
+        PerfTrace.DRONES.end();
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
