@@ -78,9 +78,9 @@ public final class PowerNetwork {
             this.commitPower(batch);
             return;
         }
-        // 频繁的小批区块降级只影响少量端口。整网或大批移除仍走一次重建，避免反复作证。
+        // 同网的纯拆除批次只需处理最终保留的边。整网退出时直接丢弃双向邻接表。
         PowerGrid original = batch.changes.keySet().iterator().next().grid();
-        if (batch.changes.size() <= original.members.size() / 8 && batch.changes.entrySet().stream()
+        if (batch.changes.size() < original.members.size() && batch.changes.entrySet().stream()
             .allMatch(entry -> entry.getValue().closing && entry.getKey().grid() == original)) {
             this.removeSubset(original, batch.changes.keySet());
             return;
@@ -228,18 +228,35 @@ public final class PowerNetwork {
         long demand = grid.state.demand();
         boolean connected = true;
         boolean replaceId = false;
+        // 只移除极小一部分时，邻域内的证明比遍历整个成员集合更合适。
+        boolean bulk = removed.size() >= 8 && removed.size() >= grid.members.size() / 128;
+        if (bulk) {
+            for (PowerPort port : removed) {
+                port.reindex = true;
+            }
+        }
         for (PowerPort port : removed) {
             this.index.remove(port.range(), port);
             grid.remove(port);
             replaceId = replaceId || port.id() == id;
             generation -= port.power().generation();
             demand -= port.power().demand();
-            // 证明针对前一个端口已经解绑后的图。不能让同批删除的两个桥互相充当永久替代路径。
-            if (connected && !port.canRemove()) {
-                connected = false;
+            if (bulk) {
+                port.neighbors.discard();
+            } else {
+                // 逐个作证后立即解绑，避免同批删除的两个桥互相充当永久替代路径。
+                if (connected && !port.canRemove()) {
+                    connected = false;
+                }
+                port.unlink();
             }
-            port.unlink();
             port.assign(PowerGrid.DETACHED, this.notifications);
+        }
+        if (bulk) {
+            for (PowerPort port : removed) {
+                port.reindex = false;
+            }
+            connected = PowerPort.spans(grid.members);
         }
         if (grid.members.isEmpty()) {
             return;

@@ -93,7 +93,18 @@ final class AdjacentPorts extends AbstractList<PowerPort> implements RandomAcces
         this.entries[last] = null;
     }
 
-    // 只有整分量的所有端口都已退出索引时才可以单边清空。
+    // 本端口即将被丢弃。只修正幸存端口的反向槽位，两个同时退出的端口无需再互相填洞。
+    void discard() {
+        for (int i = 0; i < this.count; i++) {
+            PowerPort other = this.entries[i];
+            if (!other.reindex) {
+                other.neighbors.erase(this.reverse[i]);
+            }
+        }
+        this.forgetAll();
+    }
+
+    // 只有反向槽位已处理或整个分量同时退出时才可以单边清空。
     void forgetAll() {
         Arrays.fill(this.entries, 0, this.count, null);
         this.count = 0;

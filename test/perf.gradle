@@ -81,7 +81,7 @@ tasks.register('perfCore', JavaExec) {
     if (project.hasProperty('perf.jfr')) {
         jvmArgs "-XX:StartFlightRecording=filename=${new File(work, 'core.jfr')},settings=profile,dumponexit=true"
     }
-    args work.absolutePath
+    args work.absolutePath, project.findProperty('perf.core') ?: 'all'
 }
 tasks.register('perfReport', Exec) {
     group = 'verification'

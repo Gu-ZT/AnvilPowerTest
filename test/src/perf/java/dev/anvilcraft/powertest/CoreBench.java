@@ -29,6 +29,14 @@ public final class CoreBench {
         var dir = Files.createDirectories(Path.of(args[0]));
         try (var out = new PrintWriter(Files.newBufferedWriter(dir.resolve("core.csv")))) {
             out.println("operation,n,layers,pitch,moving,samples,mean_ms,p95_ms,p99_ms,max_ms,events_or_edges");
+            if (args.length > 1 && args[1].equals("unload")) {
+                UnloadBench.run(out, 1);
+                UnloadBench.run(out, 2);
+                return;
+            }
+            if (args.length > 1 && !args[1].equals("all")) {
+                throw new IllegalArgumentException("Unknown library benchmark " + args[1]);
+            }
             run(out, 16, 1, 16, 32);
             run(out, 32, 1, 16, 64);
             run(out, 32, 1, 8, 64);
@@ -145,7 +153,7 @@ public final class CoreBench {
         write(out, "power_batch", n, layers, pitch, 0, power, n);
     }
 
-    private static void write(PrintWriter out, String kind, int n, int layers, int pitch, int moving, long[] data, long count) {
+    static void write(PrintWriter out, String kind, int n, int layers, int pitch, int moving, long[] data, long count) {
         Arrays.sort(data);
         double mean = Arrays.stream(data).average().orElseThrow() / 1e6;
         int size = data.length;

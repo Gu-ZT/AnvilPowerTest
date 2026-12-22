@@ -5,6 +5,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
 
 /// 通过 [PowerNetwork#connect] 创建的元件端口。移动或换网不改变端口身份。
 ///
@@ -252,6 +253,34 @@ public final class PowerPort implements AutoCloseable {
         while (!this.neighbors.isEmpty()) {
             this.neighbors.cut(this.neighbors.size() - 1);
         }
+    }
+
+    // 只在所有离网端口已经解绑后运行。每次标记都能沿真实边回到同一起点，故全标记是充分条件。
+    // 接入一个新支点时同时覆盖它的一跳邻域。对稀疏链和真正的拆网，限制尝试次数并交给完整搜索。
+    static boolean spans(Set<PowerPort> members) {
+        int reached = 0;
+        for (int pass = 0; pass < 3 && reached < members.size(); pass++) {
+            int before = reached;
+            for (PowerPort port : members) {
+                if (!port.touching && (reached == 0 || port.hasWitness())) {
+                    port.touching = true;
+                    reached++;
+                    for (PowerPort other : port.neighbors) {
+                        if (!other.touching) {
+                            other.touching = true;
+                            reached++;
+                        }
+                    }
+                }
+            }
+            if (before == reached) {
+                break;
+            }
+        }
+        for (PowerPort port : members) {
+            port.touching = false;
+        }
+        return reached == members.size();
     }
 
     private boolean hasWitness() {

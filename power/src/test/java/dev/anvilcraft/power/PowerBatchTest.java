@@ -4,7 +4,10 @@ import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -140,6 +143,57 @@ class PowerBatchTest {
         assertEquals(40, this.events.size());
         assertNotEquals(ports.getFirst().state().id(), ports.getLast().state().id());
         SpatialUpdateTest.checkComponents(ports);
+    }
+
+    @Test
+    void removingEveryBridgeAtOnceRebuildsBothSidesAndPublishesFinalTotals() {
+        final var left = this.network.connect(ORIGIN.at(new Vec3(-1.8, 0, 0)), new Power(20, 0), this.listener);
+        final var right = this.network.connect(ORIGIN.at(new Vec3(1.8, 0, 0)), new Power(0, 7), this.listener);
+        var bridges = new ArrayList<PowerPort>();
+        for (int i = 0; i < 12; i++) {
+            bridges.add(this.network.connect(ORIGIN, Power.IDLE, this.listener));
+        }
+        this.events.clear();
+        this.network.batch(batch -> bridges.forEach(batch::disconnect));
+        assertEquals(new GridState(left.id(), 1, 20, 0), left.state());
+        assertEquals(new GridState(right.id(), 1, 0, 7), right.state());
+        assertEquals(14, this.events.size());
+        assertEquals(12, Collections.frequency(this.events, GridState.DISCONNECTED));
+        assertTrue(bridges.stream().allMatch(port -> port.neighbors.isEmpty() && !port.reindex));
+        right.moveTo(Vec3.ZERO);
+        assertEquals(new GridState(left.id(), 2, 20, 7), right.state());
+    }
+
+    @Test
+    void scatteredDiscardPreservesReverseSlotsWhenSurvivorsMoveAndDisconnect() {
+        var ports = new ArrayList<PowerPort>();
+        var random = new Random(65423);
+        this.network.batch(batch -> {
+            for (int i = 0; i < 256; i++) {
+                var center = new Vec3(i % 16, 0, i / 16);
+                ports.add(batch.connect(new Sphere(center, 4), new Power(i, 1), this.listener));
+            }
+        });
+        for (int round = 0; round < 8; round++) {
+            final var original = ports.getFirst().grid();
+            Collections.shuffle(ports, random);
+            var removed = new ArrayList<>(ports.subList(0, 20));
+            ports.removeAll(removed);
+            this.network.batch(batch -> removed.forEach(batch::disconnect));
+            assertSame(original, ports.getFirst().grid());
+            for (int i = 0; i < 8; i++) {
+                ports.get(i).moveTo(new Vec3(random.nextDouble(15), 0, random.nextDouble(15)));
+            }
+            ports.removeLast().close();
+            for (PowerPort a : ports) {
+                var actual = new HashSet<>(a.neighbors);
+                assertEquals(actual.size(), a.neighbors.size());
+                for (PowerPort b : ports) {
+                    assertEquals(a != b && a.range().intersects(b.range()), actual.contains(b));
+                }
+            }
+            SpatialUpdateTest.checkComponents(ports);
+        }
     }
 
     @Test

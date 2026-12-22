@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第九阶段](2026-12-23-phase9/README.md) | 合并批量断线证明，分批拆除微基准及 G1 区块往返 |
 | [2026-12-23 · 第八阶段](2026-12-23-phase8/README.md) | 逐帧归并与安全点对齐、玩家保存分段，四次 G1 往返与两次 Shenandoah 对照 |
 | [2026-12-23 · 第七阶段](2026-12-23-phase7/README.md) | 分批建场与纯追加批次、单批与总时长、六轮全效果最长停顿及 OIT |
 | [2026-12-23 · 第六阶段](2026-12-23-phase6/README.md) | 世界元数据快照写入、跨盘对照、读写屏障和备份验证 |
@@ -24,7 +25,7 @@
 
 - `:test:runPerfClient` 默认 `acceptance`：空场后交替运行单层和双层各三轮，每轮采样 64 秒。启动、生成世界、预热和切换另计。快速检查可加 `'-Pperf.repeats=1' '-Pperf.seconds=8'`，不算正式验收。
 - `:test:perfReport` 用 [report.cjs](../../test/src/perf/report.cjs) 读取 `run/{frames,ticks,stages}.csv`，写到 `test/build/perf/{game.csv,report.md}`。**在开始下一次游戏前先归档这些文件**，同名输出会覆盖。`valid` 检查窗口、跟踪、可见性、实际外壳提交数、透明度子通道数、线段是否存在和每刻移动次数；第三阶段起还对显示源逐帧核对服务端网号、缺电和亮灭，`view_mismatches` 是不一致的源次数总计，关闭显示或旧版数据留空。以上不代表逐像素图形正确。`steady` 是逐场景的四个稳态指标；`hot_switch` 只评估有实际整网拔插的场景，核对拔插、显示预热帧和预热刻是否均低于 100 ms；不包含整个场景的创建、另测的区块切换或异步首批连线等待。`first_links` 单列从首帧开始到首次有连线是否少于 100 ms，无连线场景留空。不要仅凭 `steady` 宣称没有卡顿。
-- `:test:perfCore` 在独立 JVM 运行 [CoreBench](../../test/src/perf/java/dev/anvilcraft/powertest/CoreBench.java)，结果在 `test/build/perf/core.csv`。`runPerfClient` 和 `perfCore` 可以分别加 `'-Pperf.jfr=true'`，生成 `game.jfr` 或 `core.jfr`；录制时的耗时不要混入正式成绩。
+- `:test:perfCore` 在独立 JVM 运行 [CoreBench](../../test/src/perf/java/dev/anvilcraft/powertest/CoreBench.java)，结果在 `test/build/perf/core.csv`。加 `'-Pperf.core=unload'` 可单独运行[分批拆除对照](../../test/src/perf/java/dev/anvilcraft/powertest/UnloadBench.java)。`runPerfClient` 和 `perfCore` 可以分别加 `'-Pperf.jfr=true'`，生成 `game.jfr` 或 `core.jfr`；录制时的耗时不要混入正式成绩。
 
 ### 分批搭建与峰值检查
 
