@@ -30,6 +30,7 @@ public final class PowerDrone extends Entity implements RangeSource {
     private @Nullable PowerPort port;
     private int phase;
     private boolean paused;
+    private boolean suspended;
 
     PowerDrone(EntityType<? extends PowerDrone> type, Level level) {
         super(type, level);
@@ -65,12 +66,13 @@ public final class PowerDrone extends Entity implements RangeSource {
     @Override
     public void onAddedToLevel() {
         super.onAddedToLevel();
+        this.suspended = false;
         this.attach();
     }
 
     void attach() {
         if (this.level() instanceof ServerLevel server && this.port == null) {
-            Sphere range = new Sphere(this.getBoundingBox().getCenter(), radius);
+            Sphere range = new Sphere(this.makeBoundingBox().getCenter(), radius);
             Power power = this.isRelay() ? Power.IDLE : new Power(8, 0);
             var listener = PowerNetworkListener.display((source, before, after) -> {
                 if (after.size() > 0) {
@@ -86,13 +88,27 @@ public final class PowerDrone extends Entity implements RangeSource {
 
     @Override
     public void onRemovedFromLevel() {
-        this.detach();
+        // 区块先变为 HIDDEN，真正写入实体存储时才会设置 UNLOADED_TO_CHUNK。
+        this.suspended = this.level() instanceof ServerLevel && this.getRemovalReason() == null;
+        this.detach(this.suspended || this.getRemovalReason() == RemovalReason.UNLOADED_TO_CHUNK);
         super.onRemovedFromLevel();
     }
 
+    /// 区块在存盘移除前又变为可见时，引擎会复用原实体，不会再次触发 onAddedToLevel。
+    public void resumeTracking() {
+        if (this.suspended && !this.isRemoved()) {
+            // setPosRaw 更新跟踪时实体坐标已更新，但旧包围盒尚未替换，attach 必须从当前坐标构造。
+            this.onAddedToLevel();
+        }
+    }
+
     void detach() {
+        this.detach(false);
+    }
+
+    private void detach(boolean unloading) {
         if (this.port != null) {
-            DeviceUnloads.close(this.level(), this.port, this.getRemovalReason() == RemovalReason.UNLOADED_TO_CHUNK);
+            DeviceUnloads.close(this.level(), this.port, unloading);
             this.port = null;
         }
         if (this.level().isClientSide()) {

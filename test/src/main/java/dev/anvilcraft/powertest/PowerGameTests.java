@@ -27,6 +27,7 @@ public final class PowerGameTests {
             "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
             "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
             "drone_crosses_boundary", PowerGameTests::droneCrossesBoundary,
+            "resume_tracking", PowerGameTests::resumeTracking,
             "mobile_relay", PowerGameTests::mobileRelay,
             "link_relays", PowerGameTests::linkRelays
         );
@@ -163,6 +164,25 @@ public final class PowerGameTests {
                 test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
                 test.succeed();
             });
+        });
+    }
+
+    public static void resumeTracking(GameTestHelper test) {
+        var pos = new BlockPos(4, 2, 4);
+        test.setBlock(pos, AnvilPowerTest.RELAY.get());
+        var drone = test.spawn(AnvilPowerTest.LINK_RELAY_DRONE.get(), pos.east(1));
+        test.runAfterDelay(2, () -> {
+            var relay = test.getBlockEntity(pos, DeviceBlockEntity.class);
+            Vec3 start = drone.position();
+            test.assertTrue(relay.grid().size() == 2, "移动中继未接入");
+            // 实际穿过 HIDDEN 分区，再在同一刻返回，走实体管理器的 stopTracking / startTracking。
+            drone.setPos(start.add(4096, 0, 0));
+            test.assertTrue(relay.grid().size() == 1 && !drone.isRemoved(), "离开跟踪范围后应断网但保留实体");
+            drone.setPos(start);
+            test.assertTrue(relay.grid().size() == 2 && drone.isAddedToLevel(), "重新跟踪时必须立即恢复接线");
+            drone.discard();
+            test.assertTrue(relay.grid().size() == 1, "重新跟踪后移除实体不应留下重复端口");
+            test.succeed();
         });
     }
 

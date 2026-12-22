@@ -10,8 +10,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
-/// 只包围引擎一次同步排空卸载队列的调用。既不延迟到下一刻，也不改变正常拆除或移动的结算边界。
+/// 只包围引擎一次同步的区块降级或卸载调用。既不延迟到下一刻，也不改变正常拆除或移动的结算边界。
 public final class DeviceUnloads {
     private static final ThreadLocal<DeviceUnloads> ACTIVE = new ThreadLocal<>();
     private final Map<PowerNetwork, List<PowerPort>> ports = new LinkedHashMap<>();
@@ -19,14 +20,20 @@ public final class DeviceUnloads {
     private DeviceUnloads() {}
 
     public static void drain(Runnable unload) {
-        if (ACTIVE.get() != null) {
+        drainChanges(() -> {
             unload.run();
-            return;
+            return true;
+        });
+    }
+
+    public static boolean drainChanges(BooleanSupplier unload) {
+        if (ACTIVE.get() != null) {
+            return unload.getAsBoolean();
         }
         var scope = new DeviceUnloads();
         ACTIVE.set(scope);
         try {
-            unload.run();
+            return unload.getAsBoolean();
         } finally {
             ACTIVE.remove();
             scope.ports.forEach((network, removed) -> AnvilPowerTest.wiring.accept(removed.size(), () -> {

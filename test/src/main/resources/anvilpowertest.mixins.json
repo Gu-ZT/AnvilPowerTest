@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.anvilcraft.powertest.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["BlockUnloadMixin", "EntityUnloadMixin"],
+  "mixins": ["BlockUnloadMixin", "ChunkStatusMixin", "EntityUnloadMixin"],
   "injectors": {"defaultRequire": 1}
 }
