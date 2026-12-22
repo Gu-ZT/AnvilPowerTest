@@ -75,6 +75,8 @@ port.close();
 
 [RangeIndex](power/src/main/java/dev/anvilcraft/power/RangeIndex.java) 按范围最大轴向尺寸选择网格层（向上取 2 的幂，最小边长 4），每个端口只在中心所在的桶中保存一次。查询按各层的半格宽度扩张，跨度过大时只扫描已分配的桶。[RangeBucket](power/src/main/java/dev/anvilcraft/power/RangeBucket.java) 连续存放球心和半径，同桶内移动、缩放和换形都会刷新对应槽位。未命中的球不需要再读取端口对象；涉及旋转盒时仍调用精确形状检测。
 
+构建大型批次时，如果旧索引已经清空且本批有至少 64 个存活端口，先按提交顺序保存与前驱的相交边，统计最终度数，再分配反向槽位。相同尺度的球网还会按单元缓存相邻非空桶；混合形状仍用跨层精确相交检测。当每个非首端口都触及某个前驱时，整个批次必然连通，可以直接汇总快照。不能这样证明时仍按分量搜索。局部接入旧网不使用这个捷径。
+
 双向邻接表记录反向槽位，删边时用尾元素填补空位，不再扫描对端整张表。移动后只替换变化的邻接边，并在添加新边时判定是否需要并网，不再为此重扫全部邻居。合网保留较大的成员集合；删边存在公共邻居时，可以直接证明两端仍连通。无法证明时在受影响分量内进行广度优先搜索，不能把“没找到两跳路径”当成断网。空间索引不改变相切、桥接或拆网语义。
 
 ### 4. 实时功率与事件
@@ -104,6 +106,7 @@ network.batch(batch -> {
 ### 5. 同网渲染与同步
 
 - [AnvilPowerTest](test/src/main/java/dev/anvilcraft/powertest/AnvilPowerTest.java) 用 AnvilLib Registrum 注册方块、物品、方块实体、三种移动实体、渲染器、测试函数和附件。[RangeSource](test/src/main/java/dev/anvilcraft/powertest/RangeSource.java) 通过 Registrum 同步附件发送 [GridView](test/src/main/java/dev/anvilcraft/powertest/GridView.java)，包含电网编号、缺电标记、设备亮灭与朝向，使用 AnvilLib Network 的 `BoolAndInt` 编码后两项。首次跟踪和重新进区块也会收到当前状态。实体位置复用游戏原生追踪与插值，不逐帧传输整网。
+- 每个显示源通过 [GridAttachment](test/src/main/java/dev/anvilcraft/powertest/GridAttachment.java) 独占一个非持久化附件。替换其中的不可变快照后请求同步，不为纯网号和缺电颜色变化标记区块待存盘。方块实体首次创建附件依赖本版的延迟区块广播；移动实体首次直接发送完整值。传送或调整视距时，[客户端缓存钩子](test/src/main/java/dev/anvilcraft/powertest/mixin/ClientChunkCacheMixin.java) 会从范围源集合中移除已经不在缓存窗口内的方块实体，不依赖逐个卸载通知，不主动加载区块。
 - [GridMeter](test/src/main/java/dev/anvilcraft/powertest/GridMeter.java) 用 AnvilLib RPC 把服务端读数发给操作玩家。校验器只允许客户端接收显示调用；操作和结算仍由服务端执行。无发电、无负载的中继网可以连通，但不发光。
 - [PowerRangeRenderEvents](test/src/main/java/dev/anvilcraft/powertest/client/PowerRangeRenderEvents.java) 在提取阶段按服务端电网编号分组，灯是负载而非可视范围源。客户端不通过可见设备重新猜拓扑。[PowerRangeRenderer](power/src/main/java/dev/anvilcraft/power/client/PowerRangeRenderer.java) 对编号做哈希并映射至 HSV 色相。拆网和合网后以新编号为准，颜色不作为存档标识。
 - 底色、条纹和边线分层绘制，共用同一份裁剪后的外壳。底色不透明度约 13%，条纹中心约 35%。仅当全网发电小于用电时，条纹改为红色；底色、边框和交线始终使用电网色。缺电状态独立于设备亮灭，零发电、零负载的中继不会告警。供电变化不重建外壳，也不重置条纹相位。
@@ -131,11 +134,11 @@ network.batch(batch -> {
 
 ## 性能
 
-[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、区块装卸、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
+[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、区块装卸与自动存档分段计时、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
 
 ## 验证
 
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。
 - `./gradlew.bat build`：编译两个模块、运行库单元测试并打包。测试覆盖相交边界、随机移动对照、拆并网、回调重入、并集外壳与局部缓存、远坐标条纹、分层着色、乱序网格的对角线和连线端点移动。
-- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
+- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、显示快照隔离、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
 - `./gradlew.bat :test:runData :test:prepareClientRun`：加载数据环境、准备客户端资源与启动参数。实际显示效果需用 `:test:runClient` 进入世界观察。

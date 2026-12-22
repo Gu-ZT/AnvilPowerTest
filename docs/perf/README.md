@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第三阶段](2026-12-23-phase3/README.md) | 批量建图、显示附件与客户端区块缓存，分段定位自动存档及远距离传送长刻 |
 | [2026-12-22 · 第二阶段](2026-12-22-phase2/README.md) | 混合范围 OIT、紧凑空间桶和剖分复用；全效果六轮、首次连线、区块往返和独立库复测 |
 | [2026-12-22 · 重构后](2026-12-22-refactor/README.md) | 2,048 / 512 全效果六轮，原 15 组复测，真实区块往返、存档对照、旋转混合场景和万端口测试 |
 | [2026-12-22 · 基线 `9541ae3`](2026-12-22-baseline/README.md) | 半径 32；15 组真实客户端与集成服务器场景、万端口微基准、半径对照与 JFR 热点 |
@@ -17,8 +18,26 @@
 ```
 
 - `:test:runPerfClient` 默认 `acceptance`：空场后交替运行单层和双层各三轮，每轮采样 64 秒。启动、生成世界、预热和切换另计。快速检查可加 `'-Pperf.repeats=1' '-Pperf.seconds=8'`，不算正式验收。
-- `:test:perfReport` 用 [report.cjs](../../test/src/perf/report.cjs) 读取 `run/{frames,ticks,stages}.csv`，写到 `test/build/perf/{game.csv,report.md}`。**在开始下一次游戏前先归档这些文件**，同名输出会覆盖。`valid` 检查窗口、跟踪、可见性、实际外壳提交数、透明度子通道数、线段是否存在和每刻移动次数；不代表逐像素图形正确。`steady` 是逐场景的四个稳态指标；`hot_switch` 只评估有实际整网拔插的场景，核对拔插、显示预热帧和预热刻是否均低于 100 ms；不包含整个场景的创建、另测的区块切换或异步首批连线等待。`first_links` 单列从首帧开始到首次有连线是否少于 100 ms，无连线场景留空。不要仅凭 `steady` 宣称没有卡顿。
+- `:test:perfReport` 用 [report.cjs](../../test/src/perf/report.cjs) 读取 `run/{frames,ticks,stages}.csv`，写到 `test/build/perf/{game.csv,report.md}`。**在开始下一次游戏前先归档这些文件**，同名输出会覆盖。`valid` 检查窗口、跟踪、可见性、实际外壳提交数、透明度子通道数、线段是否存在和每刻移动次数；第三阶段起还对显示源逐帧核对服务端网号、缺电和亮灭，`view_mismatches` 是不一致的源次数总计，关闭显示或旧版数据留空。以上不代表逐像素图形正确。`steady` 是逐场景的四个稳态指标；`hot_switch` 只评估有实际整网拔插的场景，核对拔插、显示预热帧和预热刻是否均低于 100 ms；不包含整个场景的创建、另测的区块切换或异步首批连线等待。`first_links` 单列从首帧开始到首次有连线是否少于 100 ms，无连线场景留空。不要仅凭 `steady` 宣称没有卡顿。
 - `:test:perfCore` 在独立 JVM 运行 [CoreBench](../../test/src/perf/java/dev/anvilcraft/powertest/CoreBench.java)，结果在 `test/build/perf/core.csv`。`runPerfClient` 和 `perfCore` 可以分别加 `'-Pperf.jfr=true'`，生成 `game.jfr` 或 `core.jfr`；录制时的耗时不要混入正式成绩。
+
+### 分段诊断
+
+仅在 `:test:runPerfClient` 加 `'-Pperf.trace=true'` 时，加载 [perf 专用 Mixin](../../test/src/perf/resources/anvilpowertrace.mixins.json)。普通游戏、GameTest、独立库和发行 JAR 不注入计时器。计时包含插桩成本，**不要与关闭插桩的成绩拼接**。
+
+```powershell
+./gradlew.bat :test:runPerfClient '-Pperf.trace=true'
+node test/src/perf/trace.cjs test/build/perf/run
+# 先归档上次结果，再跑区块往返。可加 '-Pperf.control=true' 跳过接线。
+./gradlew.bat :test:runPerfClient '-Pperf.suite=chunks' '-Pperf.layers=2' '-Pperf.trace=true'
+node test/src/perf/trace.cjs test/build/perf/run chunks
+```
+
+[PerfTrace](../../test/src/perf/java/dev/anvilcraft/powertest/PerfTrace.java) 写出 `run/trace.csv`（纳秒及调用次数）。[trace.cjs](../../test/src/perf/trace.cjs) 先对齐 `ticks.csv` 或 `chunks.csv`，再从每场选择建场、拔插、存档及峰值所在区间，输出 `test/build/perf/trace-report.csv`（毫秒）。`reason` 标记选中原因。同一行的各列来自同一区间，不能用不同区间的最大值来拼接长刻。
+
+- `interval` 是相邻两次服务端 Post 采样间隔，包括空闲、刻间任务和上一次 Post 驱动的操作。`tick` 是游戏对本刻的计时。`setup` / `attach` / `detach` 由上一次 Post 发起；区块测试的手动保存同理。自动存档则在游戏刻内。
+- `host` 包含宿主创建和端口暂存；`blocks` 包含上一场的清理，`drones` 是生成移动实体。`commit` 是图结算（含 `rebuild`），`dispatch` 是批次通知（含 `view`）。`view` 计 `RangeSource.publish` 调用，不代表实际发包数量。常规报告里的 `commit_ms` 是建场总时间减去宿主时间，**包含通知**。
+- `level` 包含 `cache`、`manager`、`tracking`；`broadcast` 计区块变更广播。`connection` 包含 `player`。`wait` 是主线程同步获取区块时的 `managedBlock` 区间，可包含其他任务，不是纯磁盘 IO。`save` 包含玩家、区块、实体和元数据，`file` 是元数据写入 `level.dat` 路径的时间（含压缩和替换文件）。嵌套计时不可累加。
 
 ### 其他场景
 
