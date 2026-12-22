@@ -1,0 +1,58 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+#include <minecraft:projection.glsl>
+
+uniform samplerBuffer Ranges;
+layout(location = 0) out vec3 ray;
+layout(location = 1) flat out int body;
+layout(location = 2) flat out int front;
+
+void main() {
+    // One quad per ray endpoint. Project the conservative power-cell proxy, not the full sphere.
+    int count = int(texelFetch(Ranges, 0).w);
+    body = 4 + 7 * (gl_InstanceIndex % count);
+    front = gl_InstanceIndex / count;
+    vec3 lo = texelFetch(Ranges, body + 5).xyz;
+    vec3 hi = texelFetch(Ranges, body + 6).xyz;
+    vec4 shape = texelFetch(Ranges, body);
+    if (shape.w > 0.0) {
+        // An exit normal points away from the camera; an entry normal points towards it.
+        // If only one cap can satisfy that inequality, omit the long empty space between caps.
+        vec3 span = max(abs(lo - shape.xyz), abs(hi - shape.xyz));
+        vec3 weight = span * abs(shape.xyz);
+        int axis = span.x > span.y ? 0 : 1;
+        if (span.z > span[axis]) axis = 2;
+        span[axis] = 0.0;
+        weight[axis] = 0.0;
+        float gap = sqrt(max(0.0, shape.w * shape.w - dot(span, span)));
+        float bound = dot(weight, vec3(1.0)) + (front == 0 ? 1.0 : -1.0) * shape.w * shape.w;
+        float along = shape[axis] * (front == 0 ? 1.0 : -1.0);
+        if (gap > 0.0 && abs(along) * gap > bound + 0.01) {
+            if (along > 0.0) lo[axis] = max(lo[axis], shape[axis] + gap - 0.001);
+            else hi[axis] = min(hi[axis], shape[axis] - gap + 0.001);
+        }
+    }
+    if (any(greaterThan(lo, hi))) {
+        gl_Position = vec4(2, 2, 2, 1);
+        return;
+    }
+    mat3 view = mat3(texelFetch(Ranges, 0).xyz, texelFetch(Ranges, 1).xyz, texelFetch(Ranges, 2).xyz);
+    vec2 minimum = vec2(1.0);
+    vec2 maximum = vec2(-1.0);
+    for (int i = 0; i < 8; i++) {
+        vec3 p = mix(lo, hi, bvec3((i & 1) != 0, (i & 2) != 0, (i & 4) != 0));
+        vec4 clip = ProjMat * vec4(view * p, 1.0);
+        if (clip.w <= 0.001) {
+            minimum = vec2(-1.0);
+            maximum = vec2(1.0);
+            break;
+        }
+        minimum = min(minimum, clip.xy / clip.w);
+        maximum = max(maximum, clip.xy / clip.w);
+    }
+    vec2 corners[6] = vec2[](vec2(0, 0), vec2(0, 1), vec2(1, 1), vec2(1, 1), vec2(1, 0), vec2(0, 0));
+    vec2 xy = mix(max(minimum, vec2(-1.0)), min(maximum, vec2(1.0)), corners[gl_VertexIndex]);
+    ray = transpose(view) * (inverse(ProjMat) * vec4(xy, 0.5, 1.0)).xyz;
+    gl_Position = vec4(xy, 0.5, 1.0);
+}

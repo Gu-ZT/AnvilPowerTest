@@ -2,6 +2,7 @@ package dev.anvilcraft.powertest;
 
 import dev.anvilcraft.powertest.client.PowerRangeRenderEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Difficulty;
@@ -63,6 +64,7 @@ public final class GameScale {
     private static long last;
     private static long start;
     private static long warmUntil;
+    private static boolean captured;
     private static long initial;
     private static long firstFrame;
 
@@ -273,10 +275,16 @@ public final class GameScale {
             frameStage = id;
             initial = extractTime;
             firstFrame = interval;
+            captured = false;
             warmUntil = now + 2_200_000_000L;
             start = 0;
             samples = 0;
             return;
+        }
+        if (!captured && id > 0 && now >= warmUntil - 1_200_000_000L) {
+            captured = true;
+            var game = Minecraft.getInstance();
+            Screenshot.grab(game.gameDirectory, "perf-" + id + ".png", game.gameRenderer.mainRenderTarget(), 1, message -> {});
         }
         if (now < warmUntil) {
             return;

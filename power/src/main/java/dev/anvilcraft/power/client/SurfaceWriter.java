@@ -1,0 +1,210 @@
+package dev.anvilcraft.power.client;
+
+import dev.anvilcraft.power.OrientedBox;
+import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.Sphere;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
+
+import java.nio.ByteBuffer;
+
+/// 以 RGBA32F 编排：四个头部向量，每体七个向量，每个深度优先树节点两个向量。
+/// 叶节点以负数编码体下标，内部节点记录不命中时的下一个节点，片元着色器无需栈。
+final class SurfaceWriter {
+    private static final int STRIDE = 7;
+    private static final int MAX_LOCAL = 32;
+    private static final float MARGIN = 1.5f;
+    private int local;
+    private final ByteBuffer buffer;
+    private final Vec3 camera;
+    private int body;
+    private int cursor;
+    private int limit;
+    private int root;
+
+    SurfaceWriter(ByteBuffer buffer, Vec3 camera, int count) {
+        this.buffer = buffer;
+        this.camera = camera;
+        this.cursor = 4 + STRIDE * count;
+        this.local = this.cursor + 4 * count;
+    }
+
+    static int bytes(int count) {
+        return (4 + (STRIDE + 4 + MAX_LOCAL) * count) * 16;
+    }
+
+    void write(SurfaceBatch batch) {
+        this.root = this.cursor;
+        this.limit = this.root + 4 * batch.ranges().size() - 2;
+        int first = this.body;
+        this.node(batch, 0, batch.ranges().size());
+        for (int i = first; i < this.body; i++) {
+            int start = 4 + STRIDE * i;
+            if (this.get(start, 3) > 0) {
+                this.gather(start);
+            }
+        }
+    }
+
+    // 一次树查询换取整个代理的连续片元读取。候选过多、重心重合或含盒子时保留完整树路径。
+    private void gather(int start) {
+        final float x = this.get(start + 5, 0) - MARGIN;
+        final float y = this.get(start + 5, 1) - MARGIN;
+        final float z = this.get(start + 5, 2) - MARGIN;
+        final float u = this.get(start + 6, 0) + MARGIN;
+        final float v = this.get(start + 6, 1) + MARGIN;
+        final float w = this.get(start + 6, 2) + MARGIN;
+        int next = this.local;
+        int node = this.root;
+        while (node < this.limit) {
+            int tag = (int) this.get(node, 3);
+            if (this.get(node, 0) > u || this.get(node, 1) > v || this.get(node, 2) > w
+                || this.get(node + 1, 0) < x || this.get(node + 1, 1) < y || this.get(node + 1, 2) < z) {
+                node = tag > 0 ? tag : node + 2;
+                continue;
+            }
+            node += 2;
+            if (tag >= 0 || -tag == start) {
+                continue;
+            }
+            int other = -tag;
+            if (next - this.local >= MAX_LOCAL || this.get(other, 3) <= 0
+                || (this.get(other, 0) == this.get(start, 0) && this.get(other, 1) == this.get(start, 1)
+                    && this.get(other, 2) == this.get(start, 2))) {
+                return;
+            }
+            this.buffer.put(next++ * 16, this.buffer, other * 16, 16);
+        }
+        this.put(start + 1, 0, this.local);
+        this.put(start + 1, 1, next);
+        this.local = next;
+    }
+
+    int writtenBytes() {
+        return this.local * 16;
+    }
+
+    private void node(SurfaceBatch batch, int from, int end) {
+        int node = this.cursor;
+        this.cursor += 2;
+        if (end == from + 1) {
+            this.leaf(batch, from, node);
+            return;
+        }
+        int middle = (from + end) / 2;
+        int left = this.cursor;
+        this.node(batch, from, middle);
+        int right = this.cursor;
+        this.node(batch, middle, end);
+        for (int i = 0; i < 3; i++) {
+            this.put(node, i, Math.min(this.get(left, i), this.get(right, i)));
+            this.put(node + 1, i, Math.max(this.get(left + 1, i), this.get(right + 1, i)));
+        }
+        this.put(node, 3, this.cursor);
+        this.put(node + 1, 3, 0);
+    }
+
+    private void leaf(SurfaceBatch batch, int index, int node) {
+        int local = batch.order().index(index);
+        PowerRange range = batch.ranges().get(local);
+        int start = 4 + STRIDE * this.body++;
+        Vec3 p = range.center();
+        if (range instanceof Sphere sphere) {
+            double r = sphere.radius();
+            this.vector(start, p, r);
+            this.row(start + 1, 0, 0, 0, 0);
+            this.tighten(batch, index, start, p, r);
+            // 任意被覆盖点至少属于一个幂距离最小的球的根平面交集，故遮挡查询也可用收紧后的边界。
+            for (int i = 0; i < 3; i++) {
+                this.put(node, i, this.get(start + 5, i));
+                this.put(node + 1, i, this.get(start + 6, i));
+            }
+        } else {
+            OrientedBox box = (OrientedBox) range;
+            this.vector(start, p, -1);
+            Vec3 size = box.halfSize();
+            this.row(start + 1, size.x, size.y, size.z, 0);
+            var rotation = box.rotation();
+            for (int i = 0; i < 3; i++) {
+                var axis = new Vector3d();
+                axis.setComponent(i, 1);
+                rotation.transform(axis);
+                this.row(start + 2 + i, axis.x, axis.y, axis.z, 0);
+            }
+            var b = box.bounds();
+            this.bounds(node, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+            this.bounds(start + 5, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+        }
+        int color = batch.rgb() + 1;
+        this.put(start + 1, 3, batch.deficit() ? -color : color);
+        this.put(start + 5, 3, this.root);
+        this.put(start + 6, 3, this.limit);
+        this.put(node, 3, -start);
+        this.put(node + 1, 3, 0);
+    }
+
+    // 若球面上一点未被另一球覆盖，必有 2 * dot(q - p, x - p) <= |q - p|² + r² - s²。
+    // 用附近少数球的根平面收紧光栅化外包盒。漏选只会增大代理，最终可见性仍由整棵树决定。
+    private void tighten(SurfaceBatch batch, int index, int start, Vec3 p, double r) {
+        double x0 = -r;
+        double y0 = -r;
+        double z0 = -r;
+        double x1 = r;
+        double y1 = r;
+        double z1 = r;
+        int[] neighbors = batch.order().neighbors(index);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i : neighbors) {
+                if (!(batch.ranges().get(i) instanceof Sphere sphere)) {
+                    continue;
+                }
+                double x = sphere.center().x - p.x;
+                double y = sphere.center().y - p.y;
+                double z = sphere.center().z - p.z;
+                double d = (x * x + y * y + z * z + r * r - sphere.radius() * sphere.radius()) * 0.5;
+                double a = x * (x < 0 ? x1 : x0);
+                double b = y * (y < 0 ? y1 : y0);
+                double c = z * (z < 0 ? z1 : z0);
+                if (x > 0) {
+                    x1 = Math.min(x1, (d - b - c) / x);
+                } else if (x < 0) {
+                    x0 = Math.max(x0, (d - b - c) / x);
+                }
+                if (y > 0) {
+                    y1 = Math.min(y1, (d - a - c) / y);
+                } else if (y < 0) {
+                    y0 = Math.max(y0, (d - a - c) / y);
+                }
+                if (z > 0) {
+                    z1 = Math.min(z1, (d - a - b) / z);
+                } else if (z < 0) {
+                    z0 = Math.max(z0, (d - a - b) / z);
+                }
+            }
+        }
+        this.bounds(start + 5, p.x + x0, p.y + y0, p.z + z0, p.x + x1, p.y + y1, p.z + z1);
+    }
+
+    private void bounds(int index, double x, double y, double z, double u, double v, double w) {
+        this.row(index, x - this.camera.x, y - this.camera.y, z - this.camera.z, 0);
+        this.row(index + 1, u - this.camera.x, v - this.camera.y, w - this.camera.z, 0);
+    }
+
+    private void vector(int index, Vec3 p, double w) {
+        this.row(index, p.x - this.camera.x, p.y - this.camera.y, p.z - this.camera.z, w);
+    }
+
+    private void row(int index, double x, double y, double z, double w) {
+        int offset = index * 16;
+        this.buffer.putFloat(offset, (float) x).putFloat(offset + 4, (float) y)
+            .putFloat(offset + 8, (float) z).putFloat(offset + 12, (float) w);
+    }
+
+    private float get(int index, int component) {
+        return this.buffer.getFloat(index * 16 + component * 4);
+    }
+
+    private void put(int index, int component, float value) {
+        this.buffer.putFloat(index * 16 + component * 4, value);
+    }
+}

@@ -11,11 +11,19 @@ final class GridRenderCache {
     private static final int DEFICIT_RGB = 0xFF2020;
     private final MeshUnion union = new MeshUnion();
     private final int rgb;
+    private SurfaceOrder order = new SurfaceOrder(List.of());
     private List<PowerRange> lastRelays = List.of();
     private List<LineSegment> links = List.of();
 
     GridRenderCache(long gridId) {
         this.rgb = PowerRangeRenderer.color(gridId);
+    }
+
+    SurfaceBatch surfaces(List<PowerRange> ranges, boolean deficit) {
+        if (!this.order.matches(ranges)) {
+            this.order = new SurfaceOrder(ranges);
+        }
+        return new SurfaceBatch(this.order, List.copyOf(ranges), this.rgb, deficit);
     }
 
     GridRenderState extract(List<PowerRange> ranges, List<PowerRange> relays, boolean deficit) {

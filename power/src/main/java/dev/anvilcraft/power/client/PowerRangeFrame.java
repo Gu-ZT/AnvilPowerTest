@@ -21,9 +21,15 @@ public final class PowerRangeFrame {
     private static final int BORDER_ALPHA = 0xD0;
     private static final int LINK_ALPHA = 0xF8;
     private final List<GridRenderState> grids;
-    private final double phase;
+    final List<SurfaceBatch> surfaces;
+    final double phase;
 
     PowerRangeFrame(List<GridRenderState> grids, double phase) {
+        this(grids, phase, List.of());
+    }
+
+    PowerRangeFrame(List<GridRenderState> grids, double phase, List<SurfaceBatch> surfaces) {
+        this.surfaces = List.copyOf(surfaces);
         this.grids = List.copyOf(grids);
         this.phase = phase;
     }

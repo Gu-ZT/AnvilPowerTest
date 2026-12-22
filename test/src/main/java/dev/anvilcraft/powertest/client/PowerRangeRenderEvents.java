@@ -3,6 +3,7 @@ package dev.anvilcraft.powertest.client;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.client.PowerRangeFrame;
 import dev.anvilcraft.power.client.PowerRangeRenderer;
+import dev.anvilcraft.power.client.RangePipeline;
 import dev.anvilcraft.powertest.AnvilPowerTest;
 import dev.anvilcraft.powertest.GridView;
 import dev.anvilcraft.powertest.RangeSource;
@@ -11,8 +12,12 @@ import net.minecraft.util.context.ContextKey;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
+import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,7 +31,9 @@ import java.util.Set;
 public final class PowerRangeRenderEvents {
     public static boolean showRanges = true;
     public static boolean showLinks = true;
-    private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
+    private static final boolean ANALYTIC = !Boolean.getBoolean("anvilpower.cpuRenderer");
+    private static final RangePipeline PIPELINE = new RangePipeline();
+    private static PowerRangeRenderer renderer = new PowerRangeRenderer();
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
 
@@ -63,7 +70,12 @@ public final class PowerRangeRenderEvents {
                 }
             }
         }
-        PowerRangeFrame frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
+        PowerRangeFrame frame;
+        if (ANALYTIC) {
+            frame = renderer.extractAnalytic(groups, relays, deficits, level.getGameTime(), partialTick);
+        } else {
+            frame = renderer.extract(groups, relays, deficits, level.getGameTime(), partialTick);
+        }
         event.getRenderState().setRenderData(RANGES, frame);
     }
 
@@ -72,7 +84,45 @@ public final class PowerRangeRenderEvents {
         var state = event.getLevelRenderState();
         PowerRangeFrame frame = state.getRenderData(RANGES);
         if (frame != null) {
+            PIPELINE.prepare(frame, state.cameraRenderState);
             frame.submit(event.getPoseStack(), event.getSubmitNodeCollector(), state.cameraRenderState.pos);
         }
+    }
+
+    @SubscribeEvent
+    public static void pipelines(RegisterRenderPipelinesEvent event) {
+        if (ANALYTIC) {
+            RangePipeline.register(event);
+        }
+    }
+
+    @SubscribeEvent
+    public static void classic(RenderLevelStageEvent.AfterTranslucentFeatures event) {
+        if (ANALYTIC) {
+            PIPELINE.draw(event.getRenderPass(), null);
+        }
+    }
+
+    @SubscribeEvent
+    public static void improved(RenderLevelStageEvent.OitTranslucent event) {
+        if (ANALYTIC) {
+            PIPELINE.draw(event.getRenderPass(), event.getOitStage());
+        }
+    }
+
+    @SubscribeEvent
+    public static void finish(RenderLevelStageEvent.AfterLevel event) {
+        PIPELINE.finish();
+    }
+
+    @SubscribeEvent
+    public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        PIPELINE.close();
+        renderer = new PowerRangeRenderer();
+    }
+
+    @SubscribeEvent
+    public static void shutdown(GameShuttingDownEvent event) {
+        PIPELINE.close();
     }
 }

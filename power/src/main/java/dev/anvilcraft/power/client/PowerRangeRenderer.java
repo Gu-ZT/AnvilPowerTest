@@ -67,16 +67,41 @@ public final class PowerRangeRenderer {
         long gameTime,
         float partialTick
     ) {
+        return this.extractInternal(groups, relays, deficits, gameTime, partialTick, false);
+    }
+
+    /// 提取解析外壳与连线，使用 [RangePipeline] 绘制外壳，连线仍由 [PowerRangeFrame#submit] 提交。
+    ///
+    /// @param groups 按电网分组的可见范围
+    /// @param relays 各电网所有跟踪中的连线端点
+    /// @param deficits 缺电电网编号
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 插值进度
+    /// @return 不持有世界或实体引用的本帧快照
+    public PowerRangeFrame extractAnalytic(
+        Map<Long, List<PowerRange>> groups, Map<Long, List<PowerRange>> relays, Set<Long> deficits, long gameTime, float partialTick
+    ) {
+        return this.extractInternal(groups, relays, deficits, gameTime, partialTick, true);
+    }
+
+    private PowerRangeFrame extractInternal(
+        Map<Long, List<PowerRange>> groups, Map<Long, List<PowerRange>> relays, Set<Long> deficits,
+        long gameTime, float partialTick, boolean analytic
+    ) {
         this.cache.keySet().retainAll(groups.keySet());
+        List<SurfaceBatch> surfaces = new ArrayList<>();
         List<GridRenderState> grids = new ArrayList<>();
         groups.forEach((id, ranges) -> {
             if (id == 0 || (ranges.isEmpty() && !relays.containsKey(id))) {
                 return;
             }
             GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
-            grids.add(grid.extract(ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
+            if (analytic && !ranges.isEmpty()) {
+                surfaces.add(grid.surfaces(ranges, deficits.contains(id)));
+            }
+            grids.add(grid.extract(analytic ? List.of() : ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
         });
         double phase = (gameTime % STRIPE_PERIOD + partialTick) / (double) STRIPE_PERIOD;
-        return new PowerRangeFrame(grids, phase);
+        return new PowerRangeFrame(grids, phase, surfaces);
     }
 }

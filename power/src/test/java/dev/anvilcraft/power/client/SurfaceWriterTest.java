@@ -1,0 +1,88 @@
+package dev.anvilcraft.power.client;
+
+import dev.anvilcraft.power.OrientedBox;
+import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.Sphere;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SurfaceWriterTest {
+    @Test
+    void batchesStaySeparateAndUseCameraRelativeCoordinates() {
+        var camera = new Vec3(28_000_000.25, 40, -22_000_000.375);
+        var center = camera.add(0.25, 0, 0);
+        var grid = new GridRenderCache(73);
+        var input = new ArrayList<PowerRange>();
+        input.add(new Sphere(center, 2));
+        input.add(new Sphere(center.add(1, 0, 0), 2));
+        var first = grid.surfaces(input, true);
+        input.clear();
+        input.add(new OrientedBox(center, new Vec3(2, 3, 1), new Quaterniond().rotationY(Math.PI / 4)));
+        var buffer = ByteBuffer.allocate(SurfaceWriter.bytes(3));
+        var writer = new SurfaceWriter(buffer, camera, 3);
+        writer.write(first);
+        writer.write(grid.surfaces(input, false));
+        assertEquals(0.25f, buffer.getFloat(4 * 16));
+        assertEquals(0.75f, buffer.getFloat(10 * 16));
+        assertEquals(-1 - PowerRangeRenderer.color(73), buffer.getFloat(5 * 16 + 12));
+        assertEquals(1 + PowerRangeRenderer.color(73), buffer.getFloat(19 * 16 + 12));
+        assertEquals(25, buffer.getFloat(9 * 16 + 12));
+        assertEquals(31, buffer.getFloat(10 * 16 + 12));
+        assertEquals(31, buffer.getFloat(25 * 16 + 12));
+        assertEquals(-4, buffer.getFloat(27 * 16 + 12));
+        assertEquals(-11, buffer.getFloat(29 * 16 + 12));
+        assertEquals(-18, buffer.getFloat(31 * 16 + 12));
+        assertEquals(31, buffer.getFloat(23 * 16 + 12));
+        assertEquals(33, buffer.getFloat(24 * 16 + 12));
+        assertEquals(Math.sqrt(0.5), buffer.getFloat(20 * 16), 1e-6);
+    }
+
+    @Test
+    void tighteningNeverExcludesTheClosestPowerCellEvenAfterMotion() {
+        var random = new Random(12);
+        var ranges = new ArrayList<PowerRange>();
+        for (int i = 0; i < 120; i++) {
+            ranges.add(new Sphere(point(random), 3 + random.nextDouble() * 8));
+        }
+        var grid = new GridRenderCache(77);
+        var bytes = ByteBuffer.allocate(SurfaceWriter.bytes(ranges.size()));
+        for (int frame = 0; frame < 5; frame++) {
+            ranges.set(frame, new Sphere(point(random), 8));
+            var batch = grid.surfaces(ranges, false);
+            new SurfaceWriter(bytes, Vec3.ZERO, ranges.size()).write(batch);
+            for (int i = 0; i < 2000; i++) {
+                var sample = point(random);
+                double min = Double.POSITIVE_INFINITY;
+                int owner = 0;
+                for (int leaf = 0; leaf < ranges.size(); leaf++) {
+                    Sphere s = (Sphere) ranges.get(batch.order().index(leaf));
+                    double d = sample.distanceToSqr(s.center()) - s.radius() * s.radius();
+                    if (d < min) {
+                        min = d;
+                        owner = leaf;
+                    }
+                }
+                if (min <= 0) {
+                    int offset = (9 + 7 * owner) * 16;
+                    for (double value : new double[]{sample.x, sample.y, sample.z}) {
+                        assertTrue(value >= bytes.getFloat(offset) - 1e-5 && value <= bytes.getFloat(offset + 16) + 1e-5);
+                        offset += 4;
+                    }
+                }
+            }
+        }
+    }
+
+    private static Vec3 point(Random random) {
+        return new Vec3(random.nextDouble() * 30, random.nextDouble() * 30, random.nextDouble() * 30);
+    }
+}

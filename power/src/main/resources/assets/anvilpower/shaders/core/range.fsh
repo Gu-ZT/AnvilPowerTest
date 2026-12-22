@@ -1,0 +1,161 @@
+#version 330
+#extension GL_ARB_separate_shader_objects : require
+
+#include <minecraft:projection.glsl>
+#include <minecraft:globals.glsl>
+#include <minecraft:oit.glsl>
+
+uniform samplerBuffer Ranges;
+layout(location = 0) in vec3 ray;
+layout(location = 1) flat in int body;
+layout(location = 2) flat in int front;
+#ifndef OIT_ALPHA_ONLY
+layout(location = 0) out vec4 fragColor;
+#endif
+
+mat3 axes(int i) {
+    return mat3(texelFetch(Ranges, i + 2).xyz, texelFetch(Ranges, i + 3).xyz, texelFetch(Ranges, i + 4).xyz);
+}
+
+float largest(vec3 p) { return max(max(p.x, p.y), p.z); }
+float smallest(vec3 p) { return min(min(p.x, p.y), p.z); }
+
+// Locate the two true intersections, including the exit when the camera is inside.
+float hit(vec3 dir, vec4 shape, vec3 halfSize) {
+    if (shape.w > 0.0) {
+        float t = dot(shape.xyz, dir);
+        vec3 radial = shape.xyz - t * dir;
+        float det = shape.w * shape.w - dot(radial, radial);
+        if (det < 0.0) discard;
+        return t + (front == 0 ? sqrt(det) : -sqrt(det));
+    }
+    mat3 local = transpose(axes(body));
+    vec3 c = local * shape.xyz;
+    vec3 d = local * dir;
+    d = mix(d, vec3(1e-12), lessThan(abs(d), vec3(1e-12)));
+    vec3 a = (c - halfSize) / d;
+    vec3 b = (c + halfSize) / d;
+    float nearT = largest(min(a, b));
+    float farT = smallest(max(a, b));
+    if (nearT > farT) discard;
+    return front == 0 ? farT : nearT;
+}
+
+// World-space width of the exposed parallels, meridians and actual box edges.
+float gridDistance(vec3 v, vec4 shape, vec3 halfSize) {
+    if (shape.w > 0.0) {
+        float parallel = min(abs(v.y), abs(abs(v.y) - shape.w * 0.70710678) * 1.41421356);
+        float meridian = min(min(abs(v.x), abs(v.z)), abs(abs(v.x) - abs(v.z)) * 0.70710678);
+        return min(parallel, meridian);
+    }
+    vec3 edge = abs(abs(transpose(axes(body)) * v) - halfSize);
+    return min(max(edge.x, edge.y), max(min(edge.x, edge.y), edge.z));
+}
+
+// Stackless per-grid BVH. On the exposed surface a second zero signed distance is a crease.
+float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end) {
+    float rim = 1e10;
+    while (cursor < end) {
+        vec4 low = texelFetch(Ranges, cursor);
+        vec3 high = texelFetch(Ranges, cursor + 1).xyz;
+        int tag = int(low.w);
+        if (any(lessThan(p, low.xyz - pixel)) || any(greaterThan(p, high + pixel))) {
+            cursor = tag > 0 ? tag : cursor + 2;
+            continue;
+        }
+        cursor += 2;
+        if (tag >= 0 || -tag == body) continue;
+        int other = -tag;
+        vec4 s = texelFetch(Ranges, other);
+        vec3 v = p - s.xyz;
+        float dist;
+        vec3 n;
+        if (s.w > 0.0) {
+            float len = length(v);
+            dist = len - s.w;
+            n = v / max(len, 1e-7);
+        } else {
+            mat3 basis = axes(other);
+            vec3 local = transpose(basis) * v;
+            vec3 delta = abs(local) - texelFetch(Ranges, other + 1).xyz;
+            dist = largest(delta);
+            n = basis * (step(vec3(dist), delta) * sign(local));
+        }
+        if (dist < -0.00005) return -1.0;
+        float cosine = dot(n, normal);
+        if (abs(dist) <= 0.00005 && (cosine < -0.99999 || (cosine > 0.99999 && other < body))) return -1.0;
+        if (abs(cosine) < 0.99999) rim = min(rim, abs(dist) * inversesqrt(max(1e-6, 1.0 - cosine * cosine)));
+    }
+    return rim;
+}
+
+// The leaf proxy was queried once on the CPU. Only equal/other spheres fit this fast path.
+float sphereRim(vec3 p, vec3 normal, int first, int end) {
+    float rim = 1e10;
+    for (int i = first; i < end; i++) {
+        vec4 s = texelFetch(Ranges, i);
+        vec3 diff = p - s.xyz;
+        float len = length(diff);
+        float dist = len - s.w;
+        if (dist < -0.00005) return -1.0;
+        float cosine = dot(diff, normal) / max(len, 1e-7);
+        if (abs(cosine) < 0.99999) rim = min(rim, abs(dist) * inversesqrt(max(1e-6, 1.0 - cosine * cosine)));
+    }
+    return rim;
+}
+
+void main() {
+    vec4 shape = texelFetch(Ranges, body);
+    vec4 meta = texelFetch(Ranges, body + 1);
+    vec3 dir = normalize(ray);
+    float distanceToHit = hit(dir, shape, meta.xyz);
+    if (distanceToHit <= 0.0) discard;
+    vec3 p = dir * distanceToHit;
+    vec4 low = texelFetch(Ranges, body + 5);
+    vec4 high = texelFetch(Ranges, body + 6);
+    if (any(lessThan(p, low.xyz - 0.0002)) || any(greaterThan(p, high.xyz + 0.0002))) discard;
+    mat3 view = mat3(texelFetch(Ranges, 0).xyz, texelFetch(Ranges, 1).xyz, texelFetch(Ranges, 2).xyz);
+    vec4 clip = ProjMat * vec4(view * p, 1.0);
+    float depth = clip.z / clip.w;
+    #ifndef RENDERPEARL_DEPTH_IS_ZERO_TO_ONE
+    depth = 0.5 * depth + 0.5;
+    #endif
+    if (depth < 0.0 || depth > 1.0) discard;
+    gl_FragDepth = depth;
+    vec3 v = p - shape.xyz;
+    vec3 normal = normalize(v);
+    if (shape.w < 0.0) {
+        mat3 basis = axes(body);
+        vec3 local = transpose(basis) * v;
+        vec3 delta = abs(local) - meta.xyz;
+        normal = basis * (step(vec3(largest(delta)), delta) * sign(local));
+    }
+    float pixel = max(0.0001, 2.0 * clip.w / (ScreenSize.y * abs(ProjMat[1][1])));
+    float rim;
+    if (shape.w > 0.0 && meta.x > 0.0 && pixel < 1.0) {
+        rim = sphereRim(p, normal, int(meta.x), int(meta.y));
+    } else {
+        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w));
+    }
+    float line = min(gridDistance(v, shape, meta.xyz), rim);
+    if (line < -0.001) discard;
+    float wire = 1.0 - smoothstep(0.4 * pixel, 1.35 * pixel, line);
+    int rgb = int(abs(meta.w)) - 1;
+    vec3 tint = vec3((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) / 255.0;
+    float phase = texelFetch(Ranges, 3).w;
+    float u = 0.65 * (p.x + p.y + p.z) + phase;
+    float smoothWidth = min(0.25, pixel * 0.45);
+    float stripe = 1.0 - smoothstep(0.15 - smoothWidth, 0.15 + smoothWidth, abs(fract(u) - 0.5));
+    vec3 band = meta.w < 0.0 ? vec3(1.0, 0.1255, 0.1255) : tint;
+    float alpha = 0.1255 + (1.0 - 0.1255) * stripe * 0.3451;
+    vec3 face = mix(tint, band, stripe * 0.3451 / alpha);
+    vec4 color = vec4(mix(face, tint, wire), mix(alpha, 0.8157, wire));
+    #ifdef OIT_ALPHA_ONLY
+    executeAlphaOnlyPhase(depth, color.a);
+    #else
+    #ifdef OIT_ACCUMULATE
+    color = sampleColorForAccumulation(color, depth);
+    #endif
+    fragColor = color;
+    #endif
+}
