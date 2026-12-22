@@ -12,8 +12,10 @@ import java.nio.ByteBuffer;
 /// 叶节点以负数编码体下标，内部节点记录不命中时的下一个节点，片元着色器无需栈。
 final class SurfaceWriter {
     private static final int STRIDE = 7;
-    private static final int MAX_LOCAL = 32;
+    private static final int LOCAL_BUDGET = 32;
+    private static final int MAX_LOCAL = 64;
     private static final float MARGIN = 1.5f;
+    private final int[] indirect = new int[MAX_LOCAL];
     private int local;
     private final ByteBuffer buffer;
     private final Vec3 camera;
@@ -30,7 +32,7 @@ final class SurfaceWriter {
     }
 
     static int bytes(int count) {
-        return (4 + (STRIDE + 4 + MAX_LOCAL) * count) * 16;
+        return (4 + (STRIDE + 4 + LOCAL_BUDGET) * count) * 16;
     }
 
     void write(SurfaceBatch batch) {
@@ -40,14 +42,20 @@ final class SurfaceWriter {
         this.node(batch, 0, batch.ranges().size());
         for (int i = first; i < this.body; i++) {
             int start = 4 + STRIDE * i;
-            if (this.get(start, 3) > 0) {
-                this.gather(start);
-            }
+            this.gather(start);
         }
     }
 
-    // 一次树查询换取整个代理的连续片元读取。候选过多、重心重合或含盒子时保留完整树路径。
+    // 每体三个轴向量的 w 分别记录局部表的起点、球与间接项的分界、终点。零起点使用完整树。
+    // 共享全帧预算，允许边缘处比内层多用一些槽。表不完整时不提交任何部分结果。
     private void gather(int start) {
+        this.put(start + 2, 3, 0);
+        if (this.get(start + 5, 0) > this.get(start + 6, 0)) {
+            return;
+        }
+        boolean sphere = this.get(start, 3) > 0;
+        int end = Math.min(this.local + MAX_LOCAL, this.buffer.limit() / 16);
+        int count = 0;
         final float x = this.get(start + 5, 0) - MARGIN;
         final float y = this.get(start + 5, 1) - MARGIN;
         final float z = this.get(start + 5, 2) - MARGIN;
@@ -67,17 +75,28 @@ final class SurfaceWriter {
             if (tag >= 0 || -tag == start) {
                 continue;
             }
-            int other = -tag;
-            if (next - this.local >= MAX_LOCAL || this.get(other, 3) <= 0
-                || (this.get(other, 0) == this.get(start, 0) && this.get(other, 1) == this.get(start, 1)
-                    && this.get(other, 2) == this.get(start, 2))) {
+            if (next + count >= end) {
                 return;
             }
-            this.buffer.put(next++ * 16, this.buffer, other * 16, 16);
+            int other = -tag;
+            if (sphere && this.get(other, 3) > 0 && !this.sameCenter(start, other)) {
+                this.buffer.put(next++ * 16, this.buffer, other * 16, 16);
+            } else {
+                // 盒子、重合球需要完整的基轴或稳定的顺序，保留原叶节点地址。
+                this.indirect[count++] = node - 2;
+            }
         }
-        this.put(start + 1, 0, this.local);
-        this.put(start + 1, 1, next);
+        this.put(start + 2, 3, this.local);
+        this.put(start + 3, 3, next);
+        for (int i = 0; i < count; i++) {
+            this.put(next++, 0, this.indirect[i]);
+        }
+        this.put(start + 4, 3, next);
         this.local = next;
+    }
+
+    private boolean sameCenter(int a, int b) {
+        return this.get(a, 0) == this.get(b, 0) && this.get(a, 1) == this.get(b, 1) && this.get(a, 2) == this.get(b, 2);
     }
 
     int writtenBytes() {

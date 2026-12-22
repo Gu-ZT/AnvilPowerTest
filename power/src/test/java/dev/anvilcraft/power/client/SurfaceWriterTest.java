@@ -95,6 +95,72 @@ class SurfaceWriterTest {
         }
     }
 
+    @Test
+    void mixedLeavesKeepDirectSpheresAndIndirectTieBreakers() {
+        var center = Vec3.ZERO;
+        var same = new Sphere(center, 3);
+        var other = new Sphere(new Vec3(2, 0, 0), 3);
+        var box = new OrientedBox(new Vec3(0, 1, 0), new Vec3(3, 1, 1), new Quaterniond().rotationY(0.7));
+        var batch = new GridRenderCache(5).surfaces(List.of(same, box, same, other), false);
+        var buffer = ByteBuffer.allocate(SurfaceWriter.bytes(4));
+        var writer = new SurfaceWriter(buffer, Vec3.ZERO, 4);
+        writer.write(batch);
+        for (int leaf = 0; leaf < 4; leaf++) {
+            int body = 4 + 7 * leaf;
+            PowerRange shape = batch.ranges().get(batch.order().index(leaf));
+            int first = pointer(buffer, body + 2);
+            int split = pointer(buffer, body + 3);
+            int end = pointer(buffer, body + 4);
+            assertTrue(first > 0 && first <= split && split <= end);
+            assertEquals(3, end - first);
+            if (shape == same) {
+                assertEquals(1, split - first);
+                assertEquals(2, buffer.getFloat(16 * first));
+            } else if (shape == box) {
+                assertEquals(first, split);
+            } else {
+                assertEquals(1, end - split);
+            }
+            for (int i = split; i < end; i++) {
+                int node = (int) buffer.getFloat(16 * i);
+                assertTrue(node >= pointer(buffer, body + 5) && node < pointer(buffer, body + 6));
+                int otherBody = -pointer(buffer, node);
+                assertTrue(otherBody >= 4 && otherBody != body);
+            }
+        }
+    }
+
+    @Test
+    void overflowNeverPublishesAPartialOrPreviousFrameList() {
+        var grid = new GridRenderCache(9);
+        for (int count : new int[]{40, 70}) {
+            var ranges = new ArrayList<PowerRange>();
+            var bytes = ByteBuffer.allocate(SurfaceWriter.bytes(count));
+            for (int i = 0; i < count; i++) {
+                ranges.add(new Sphere(Vec3.ZERO, 3));
+                bytes.putFloat((6 + 7 * i) * 16 + 12, 127);
+            }
+            var writer = new SurfaceWriter(bytes, Vec3.ZERO, count);
+            writer.write(grid.surfaces(ranges, false));
+            assertTrue(writer.writtenBytes() <= bytes.limit());
+            int fallbacks = 0;
+            for (int leaf = 0; leaf < count; leaf++) {
+                int start = 6 + 7 * leaf;
+                if (pointer(bytes, start) == 0) {
+                    fallbacks++;
+                } else {
+                    assertEquals(count - 1, pointer(bytes, start + 2) - pointer(bytes, start));
+                }
+            }
+            assertTrue(fallbacks > 0);
+            assertEquals(count > 65, fallbacks == count);
+        }
+    }
+
+    private static int pointer(ByteBuffer bytes, int index) {
+        return (int) bytes.getFloat(16 * index + 12);
+    }
+
     private static Vec3 point(Random random) {
         return new Vec3(random.nextDouble() * 30, random.nextDouble() * 30, random.nextDouble() * 30);
     }

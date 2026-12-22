@@ -52,18 +52,19 @@ float gridDistance(vec3 v, vec4 shape, vec3 halfSize) {
     return min(max(edge.x, edge.y), max(min(edge.x, edge.y), edge.z));
 }
 
-// Stackless per-grid BVH. On the exposed surface a second zero signed distance is a crease.
-float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end) {
+// Walk either a compact list of leaf addresses or the full stackless per-grid BVH.
+float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indirect) {
     float rim = 1e10;
     while (cursor < end) {
-        vec4 low = texelFetch(Ranges, cursor);
-        vec3 high = texelFetch(Ranges, cursor + 1).xyz;
+        int node = indirect ? int(texelFetch(Ranges, cursor).x) : cursor;
+        vec4 low = texelFetch(Ranges, node);
+        vec3 high = texelFetch(Ranges, node + 1).xyz;
         int tag = int(low.w);
+        cursor += indirect ? 1 : 2;
         if (any(lessThan(p, low.xyz - pixel)) || any(greaterThan(p, high + pixel))) {
-            cursor = tag > 0 ? tag : cursor + 2;
+            if (tag > 0) cursor = tag;
             continue;
         }
-        cursor += 2;
         if (tag >= 0 || -tag == body) continue;
         int other = -tag;
         vec4 s = texelFetch(Ranges, other);
@@ -89,7 +90,7 @@ float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end) {
     return rim;
 }
 
-// The leaf proxy was queried once on the CPU. Only equal/other spheres fit this fast path.
+// Distinct sphere centers only. Coplanar tie-breaking uses the original leaf instead.
 float sphereRim(vec3 p, vec3 normal, int first, int end) {
     float rim = 1e10;
     for (int i = first; i < end; i++) {
@@ -131,31 +132,41 @@ void main() {
         normal = basis * (step(vec3(largest(delta)), delta) * sign(local));
     }
     float pixel = max(0.0001, 2.0 * clip.w / (ScreenSize.y * abs(ProjMat[1][1])));
+    int first = int(texelFetch(Ranges, body + 2).w);
     float rim;
-    if (shape.w > 0.0 && meta.x > 0.0 && pixel < 1.0) {
-        rim = sphereRim(p, normal, int(meta.x), int(meta.y));
+    if (first > 0 && pixel < 1.0) {
+        int split = int(texelFetch(Ranges, body + 3).w);
+        int end = int(texelFetch(Ranges, body + 4).w);
+        rim = sphereRim(p, normal, first, split);
+        if (split < end && rim >= 0.0) rim = min(rim, exposed(p, normal, pixel * 1.35, split, end, true));
     } else {
-        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w));
+        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w), false);
     }
+    if (rim < 0.0) discard;
+    #ifdef OIT_DEPTH_BOUNDS
+    // All visible fragments are translucent (0.1255 .. 0.8157). This stage only classifies opacity.
+    executeAlphaOnlyPhase(depth, 0.1255);
+    #else
     float line = min(gridDistance(v, shape, meta.xyz), rim);
-    if (line < -0.001) discard;
     float wire = 1.0 - smoothstep(0.4 * pixel, 1.35 * pixel, line);
-    int rgb = int(abs(meta.w)) - 1;
-    vec3 tint = vec3((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) / 255.0;
     float phase = texelFetch(Ranges, 3).w;
     float u = 0.65 * (p.x + p.y + p.z) + phase;
     float smoothWidth = min(0.25, pixel * 0.45);
     float stripe = 1.0 - smoothstep(0.15 - smoothWidth, 0.15 + smoothWidth, abs(fract(u) - 0.5));
-    vec3 band = meta.w < 0.0 ? vec3(1.0, 0.1255, 0.1255) : tint;
     float alpha = 0.1255 + (1.0 - 0.1255) * stripe * 0.3451;
-    vec3 face = mix(tint, band, stripe * 0.3451 / alpha);
-    vec4 color = vec4(mix(face, tint, wire), mix(alpha, 0.8157, wire));
+    float opacity = mix(alpha, 0.8157, wire);
     #ifdef OIT_ALPHA_ONLY
-    executeAlphaOnlyPhase(depth, color.a);
+    executeAlphaOnlyPhase(depth, opacity);
     #else
+    int rgb = int(abs(meta.w)) - 1;
+    vec3 tint = vec3((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255) / 255.0;
+    vec3 band = meta.w < 0.0 ? vec3(1.0, 0.1255, 0.1255) : tint;
+    vec3 face = mix(tint, band, stripe * 0.3451 / alpha);
+    vec4 color = vec4(mix(face, tint, wire), opacity);
     #ifdef OIT_ACCUMULATE
     color = sampleColorForAccumulation(color, depth);
     #endif
     fragColor = color;
+    #endif
     #endif
 }
