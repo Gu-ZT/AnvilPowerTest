@@ -18,6 +18,7 @@ const times = (samples, key) => samples.map(s => s[key] / 1e6).sort((a, b) => a 
 if (!stages.length) throw Error('No complete stages');
 const rows = stages.map(s => {
     const f = frames.filter(x => x.stage === s.stage);
+    const warm = ticks.filter(x => x.stage === s.stage && x.end_ns <= s.start_ns);
     const t = ticks.filter(x => x.stage === s.stage && x.end_ns > s.start_ns && x.end_ns <= s.end_ns);
     if (f.length !== s.samples || !f.length || t.length < 2) throw Error('Incomplete stage ' + s.stage);
     const lines = ['links', 'full'].includes(s.display);
@@ -33,7 +34,9 @@ const rows = stages.map(s => {
     const seconds = (s.end_ns - s.start_ns) / 1e9;
     const fps = f.length / seconds, tps = (t.length - 1) * 1e9 / (t.at(-1).end_ns - t[0].end_ns);
     const steady = fps >= 60 && tps >= 19.95 && p(frame, .99) <= 33 && p(tick, .99) <= 50;
-    const hot = Math.max(s.first_frame_ns, s.warm_max_ns, s.detach_ns, s.attach_ns) < 100e6;
+    const warmTick = Math.max(0, ...warm.map(x => x.tick_ns));
+    const warmMove = Math.max(0, ...warm.map(x => x.move_ns));
+    const hot = Math.max(s.first_frame_ns, s.warm_max_ns, s.detach_ns, s.attach_ns, warmTick) < 100e6;
     return {stage:s.stage, n:s.n, layers:s.layers, movers:s.movers, pitch:s.pitch, display:s.display, seconds:fmt(seconds),
         frames:f.length, fps:fmt(fps), frame_p95:fmt(p(frame,.95)), frame_p99:fmt(p(frame,.99)), frame_max:fmt(frame.at(-1)),
         extract_ms:fmt(mean(times(f,'extract_ns'))), ticks:t.length, tps:fmt(tps), mspt:fmt(mean(tick)),
@@ -43,7 +46,8 @@ const rows = stages.map(s => {
         edges_min:edges[0], edges_max:edges.at(-1), age_p99:p(ages,.99), age_max:ages.at(-1),
         initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6,
         host_ms:s.host_ns/1e6, commit_ms:(s.setup_ns - s.host_ns)/1e6, detach_ms:s.detach_ns/1e6, attach_ms:s.attach_ns/1e6,
-        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid,
+        warm_max_ms:s.warm_max_ns/1e6, warm_tick_ms:warmTick/1e6, warm_move_ms:warmMove/1e6,
+        links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid,
         steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : ''};
 });
 const columns = Object.keys(rows[0]);
