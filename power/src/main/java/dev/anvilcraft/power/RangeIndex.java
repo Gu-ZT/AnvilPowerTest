@@ -15,6 +15,7 @@ import java.util.Set;
 
 /// 中心分层索引。工作区只在世界线程内使用；交还控制权给监听器前已经完成邻接更新。
 final class RangeIndex {
+    static final int MAX_CHANGES = 8;
     private final Map<Double, RangeLayer> layers = new LinkedHashMap<>();
     private final List<PowerPort> hits = new ArrayList<>();
 
@@ -53,9 +54,9 @@ final class RangeIndex {
         }
     }
 
-    private void collect(AABB bounds, @Nullable PowerPort source) {
+    private void collect(AABB bounds, @Nullable PowerPort source, @Nullable Sphere previous) {
         for (RangeLayer layer : this.layers.values()) {
-            layer.collect(bounds, source, this.hits);
+            layer.collect(bounds, source, previous, this.hits);
         }
     }
 
@@ -87,7 +88,7 @@ final class RangeIndex {
         boolean connected = true;
         for (PowerPort port : ports) {
             if (uniform == null) {
-                this.collect(port.range().bounds(), port);
+                this.collect(port.range().bounds(), port, null);
                 this.add(port);
             } else {
                 uniform.insertSphere(port, nearby, this.hits);
@@ -120,7 +121,7 @@ final class RangeIndex {
 
     // 新增和批量重建时，端口已不在索引且旧边已移除；每对端点只访问一次，不做差分和删边证明。
     void insert(PowerPort port, @Nullable Set<PowerGrid> affected) {
-        this.collect(port.range().bounds(), port);
+        this.collect(port.range().bounds(), port, null);
         port.neighbors.reserve(this.hits.size());
         PowerGrid previous = PowerGrid.DETACHED;
         for (int i = 0; i < this.hits.size(); i++) {
@@ -135,15 +136,27 @@ final class RangeIndex {
         this.add(port);
     }
 
-    EdgeChange refresh(PowerPort port) {
-        this.collect(port.range().bounds(), port);
+    EdgeChange refresh(PowerPort port, PowerRange previous) {
+        // 密集球小步移动时，绝大部分相交关系不变。查询必须覆盖旧位置，不能漏掉已经离开搜索窗的边。
+        if (previous instanceof Sphere from && port.range() instanceof Sphere to && port.neighbors.size() >= 32
+            && from.radius() == to.radius() && from.center().distanceToSqr(to.center()) <= 1) {
+            this.collect(from.bounds().minmax(to.bounds()), port, from);
+            // 在稠密接触面上也可能一次改变大量边。此时改用线性差分，避免逐边搜索槽位。
+            if (this.hits.size() <= MAX_CHANGES) {
+                EdgeChange change = port.applyChanges(this.hits);
+                this.hits.clear();
+                return change;
+            }
+            this.hits.clear();
+        }
+        this.collect(port.range().bounds(), port, null);
         EdgeChange change = port.replaceNeighbors(this.hits);
         this.hits.clear();
         return change;
     }
 
     Set<GridState> at(Vec3 point) {
-        this.collect(new AABB(point, point), null);
+        this.collect(new AABB(point, point), null, null);
         Set<GridState> result = new HashSet<>();
         for (PowerPort port : this.hits) {
             if (port.range().contains(point)) {

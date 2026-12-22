@@ -29,7 +29,7 @@ final class RangeLayer {
     void insertSphere(PowerPort port, Map<RangeCell, List<RangeBucket>> nearby, List<PowerPort> hits) {
         RangeCell cell = RangeCell.of(port.position(), this.side);
         for (RangeBucket bucket : nearby.computeIfAbsent(cell, this::nearby)) {
-            bucket.collect(port, hits);
+            bucket.collect(port, null, hits);
         }
         this.cells.get(cell).add(port);
     }
@@ -65,7 +65,7 @@ final class RangeLayer {
         return this.cells.isEmpty();
     }
 
-    void collect(AABB bounds, @Nullable PowerPort source, List<PowerPort> result) {
+    void collect(AABB bounds, @Nullable PowerPort source, @Nullable Sphere previous, List<PowerPort> result) {
         double half = this.side / 2;
         int x0 = RangeCell.cell(bounds.minX - half, this.side);
         int y0 = RangeCell.cell(bounds.minY - half, this.side);
@@ -77,7 +77,7 @@ final class RangeLayer {
         double volume = (1d + x1 - x0) * (1d + y1 - y0) * (1d + z1 - z0);
         if (!Double.isFinite(this.side)) {
             for (var bucket : this.cells.values()) {
-                bucket.collect(source, result);
+                bucket.collect(source, previous, result);
             }
             return;
         }
@@ -86,7 +86,7 @@ final class RangeLayer {
             for (var entry : this.cells.entrySet()) {
                 RangeCell cell = entry.getKey();
                 if (cell.x() >= x0 && cell.x() <= x1 && cell.y() >= y0 && cell.y() <= y1 && cell.z() >= z0 && cell.z() <= z1) {
-                    entry.getValue().collect(source, result);
+                    entry.getValue().collect(source, previous, result);
                 }
             }
             return;
@@ -96,7 +96,7 @@ final class RangeLayer {
                 for (long z = z0; z <= z1; z++) {
                     var bucket = this.cells.get(new RangeCell((int) x, (int) y, (int) z));
                     if (bucket != null) {
-                        bucket.collect(source, result);
+                        bucket.collect(source, previous, result);
                     }
                 }
             }

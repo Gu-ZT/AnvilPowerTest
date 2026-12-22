@@ -142,7 +142,7 @@ public final class PowerNetwork {
     void onPortUpdated(PowerPort port, PowerRange previousRange, Power previousPower) {
         if (!port.range().equals(previousRange)) {
             this.index.move(port, previousRange);
-            EdgeChange change = this.index.refresh(port);
+            EdgeChange change = this.index.refresh(port, previousRange);
             if (change == EdgeChange.REBUILD) {
                 Set<PowerPort> affected = new LinkedHashSet<>(port.grid().members);
                 for (PowerPort neighbor : port.neighbors) {

@@ -144,6 +144,37 @@ public final class PowerPort implements AutoCloseable {
         return this.listener instanceof DisplayListener;
     }
 
+    // changes 是原邻居与当前邻居的对称差；先完成全部增删，再在最终图上证明删边不会拆网。
+    EdgeChange applyChanges(List<PowerPort> changes) {
+        EdgeChange change = EdgeChange.LOCAL;
+        for (PowerPort other : changes) {
+            if (this.range.intersects(other.range)) {
+                AdjacentPorts.link(this, other);
+                if (other.grid != this.grid) {
+                    change = EdgeChange.MERGE;
+                }
+            } else {
+                this.neighbors.cut(this.neighbors.indexOf(other));
+            }
+        }
+        for (PowerPort other : changes) {
+            if (!this.range.intersects(other.range) && !this.hasCommonNeighbor(other)) {
+                return EdgeChange.REBUILD;
+            }
+        }
+        return change;
+    }
+
+    // 其余端口之间的边没有变化，因此只需检查一条中转边。未找到证据时仍走分量搜索。
+    private boolean hasCommonNeighbor(PowerPort other) {
+        for (PowerPort neighbor : this.neighbors) {
+            if (neighbor.range.intersects(other.range)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // 仅在一次同步更新内使用两个标记。删去的每条边若仍有一个公共邻居，就有替代路径。
     EdgeChange replaceNeighbors(List<PowerPort> next) {
         for (PowerPort other : next) {

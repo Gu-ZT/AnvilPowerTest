@@ -52,15 +52,44 @@ final class RangeBucket {
         return this.size == 0;
     }
 
-    void collect(@Nullable PowerPort source, List<PowerPort> result) {
+    void collect(@Nullable PowerPort source, @Nullable Sphere previous, List<PowerPort> result) {
         if (source != null && source.range() instanceof Sphere sphere) {
-            this.collectSphere(source, sphere, result);
+            if (previous == null) {
+                this.collectSphere(source, sphere, result);
+            } else if (result.size() <= RangeIndex.MAX_CHANGES) {
+                this.collectChanges(source, previous, sphere, result);
+            }
             return;
         }
         for (int i = 0; i < this.size; i++) {
             PowerPort other = this.ports[i];
             if (source == null || (other != source && source.range().intersects(other.range()))) {
                 result.add(other);
+            }
+        }
+    }
+
+    // 同步移动时只有 source 改变了范围。保留严格相交结果发生变化的端点，不写入仍然相交的邻居。
+    private void collectChanges(PowerPort source, Sphere previous, Sphere current, List<PowerPort> result) {
+        double[] data = this.spheres;
+        for (int i = 0; i < this.size; i++) {
+            int offset = i * STRIDE;
+            double radius = data[offset + 3];
+            boolean changed;
+            if (radius > 0) {
+                double x = data[offset];
+                double y = data[offset + 1];
+                double z = data[offset + 2];
+                changed = previous.overlaps(x, y, z, radius) != current.overlaps(x, y, z, radius);
+            } else {
+                PowerRange other = this.ports[i].range();
+                changed = previous.intersects(other) != current.intersects(other);
+            }
+            if (changed && this.ports[i] != source) {
+                result.add(this.ports[i]);
+                if (result.size() > RangeIndex.MAX_CHANGES) {
+                    return;
+                }
             }
         }
     }
