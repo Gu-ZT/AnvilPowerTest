@@ -64,6 +64,17 @@ class PowerRangeTest {
     }
 
     @Test
+    void quarterTurnDoesNotConnectAFlushNeighbor() {
+        var beam = new OrientedBox(Vec3.ZERO, new Vec3(4.5, 1.5, 1.5), new Quaterniond().rotationY(Math.PI / 2));
+        var lamp = OrientedBox.cube(new Vec3(2, 0, -3), 0.5);
+        var sphere = new Sphere(lamp.center(), 0.5);
+        assertFalse(beam.intersects(lamp));
+        assertFalse(beam.intersects(sphere));
+        assertTrue(beam.contains(new Vec3(1.5, 0, 3)));
+        assertTrue(beam.intersects(lamp.at(new Vec3(1.99999, 0, -3))));
+    }
+
+    @Test
     void invalidInputFailsBeforeIndexing() {
         assertThrows(IllegalArgumentException.class, () -> new Sphere(Vec3.ZERO, Double.NaN));
         assertThrows(IllegalArgumentException.class, () -> new Sphere(new Vec3(Double.POSITIVE_INFINITY, 0, 0), 1));

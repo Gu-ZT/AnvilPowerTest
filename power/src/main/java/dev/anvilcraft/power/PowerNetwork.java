@@ -21,7 +21,7 @@ public final class PowerNetwork {
         void changed(Port port, GridState before, GridState after);
     }
 
-    /** 接入时的首次通知发生在返回之前，回调可直接使用收到的端口。 */
+    /** 首次通知也传入端口，避免依赖尚未返回的连接结果。 */
     public Port connect(PowerRange range, Power power, Listener listener) {
         Port port = new Port(range, power, listener);
         index.add(port);
@@ -83,6 +83,7 @@ public final class PowerNetwork {
             if (grid == DETACHED) {
                 throw new IllegalStateException("端口已关闭");
             }
+            Objects.requireNonNull(nextRange);
             Objects.requireNonNull(nextPower);
             if (!range.equals(nextRange)) {
                 index.move(this, nextRange);

@@ -14,6 +14,7 @@ public final class OrientedBox implements PowerRange {
     private final Quaterniond rotation;
     private final Vec3[] axes;
     private final AABB bounds;
+    private final double tolerance;
 
     public OrientedBox(Vec3 center, Vec3 halfSize, Quaternionfc rotation) {
         this(center, halfSize, new Quaterniond(rotation));
@@ -29,6 +30,8 @@ public final class OrientedBox implements PowerRange {
         }
         this.center = center;
         this.halfSize = halfSize;
+        // 直角旋转后的轴分量可能残留舍入误差。容差随盒子尺寸变化，与离世界原点的距离无关。
+        this.tolerance = 16 * Math.ulp(halfSize.length());
         this.rotation = new Quaterniond(rotation).normalize();
         this.axes = new Vec3[]{axis(1, 0, 0), axis(0, 1, 0), axis(0, 0, 1)};
         Vec3 extent = new Vec3(projection(new Vec3(1, 0, 0)), projection(new Vec3(0, 1, 0)), projection(new Vec3(0, 0, 1)));
@@ -83,11 +86,13 @@ public final class OrientedBox implements PowerRange {
 
     @Override
     public boolean contains(Vec3 point) {
-        return distanceSquared(point) == 0;
+        return distanceSquared(point) <= tolerance * tolerance;
     }
 
     boolean overlaps(Sphere sphere) {
-        return distanceSquared(sphere.center()) < sphere.radius() * sphere.radius();
+        double distance = distanceSquared(sphere.center());
+        double radius = sphere.radius() - tolerance;
+        return distance == 0 || (radius > 0 && distance < radius * radius);
     }
 
     boolean overlaps(OrientedBox other) {
@@ -108,6 +113,7 @@ public final class OrientedBox implements PowerRange {
     }
 
     private boolean separates(OrientedBox other, Vec3 delta, Vec3 axis) {
-        return Math.abs(delta.dot(axis)) >= projection(axis) + other.projection(axis);
+        double overlap = projection(axis) + other.projection(axis) - Math.abs(delta.dot(axis));
+        return overlap <= (tolerance + other.tolerance) * axis.length();
     }
 }

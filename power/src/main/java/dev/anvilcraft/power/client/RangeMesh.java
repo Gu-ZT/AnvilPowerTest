@@ -1,9 +1,16 @@
 package dev.anvilcraft.power.client;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.anvilcraft.power.OrientedBox;
+import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.Sphere;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** 缓存局部空间顶点，各元件只需按尺寸缩放并改变条纹相位。 */
 record RangeMesh(List<Vec3> faces, List<Edge> edges) {
@@ -68,5 +75,52 @@ record RangeMesh(List<Vec3> faces, List<Edge> edges) {
         Edge(Vec3 start, Vec3 end) {
             this(start, end, end.subtract(start).normalize());
         }
+    }
+
+    // 获取下一绘制层会结束当前缓冲区，必须等所有面写完再取边框的缓冲区。
+    static void drawCentered(
+        PoseStack poses, PowerRange range, int rgb, long gameTime, float partialTick,
+        VertexConsumer faces, Supplier<VertexConsumer> border
+    ) {
+        poses.pushPose();
+        try {
+            float phase = (gameTime % 40 + partialTick) / 40f;
+            switch (range) {
+                case OrientedBox box -> {
+                    poses.mulPose(new Quaternionf(box.rotation()));
+                    BOX.draw(poses.last(), box.halfSize(), rgb, phase, faces, border);
+                }
+                case Sphere sphere -> {
+                    double r = sphere.radius();
+                    SPHERE.draw(poses.last(), new Vec3(r, r, r), rgb, phase, faces, border);
+                }
+            }
+        } finally {
+            poses.popPose();
+        }
+    }
+
+    private void draw(
+        PoseStack.Pose pose, Vec3 size, int rgb, float phase, VertexConsumer surface, Supplier<VertexConsumer> border
+    ) {
+        for (Vec3 vertex : faces) {
+            float x = (float) (vertex.x * size.x);
+            float y = (float) (vertex.y * size.y);
+            float z = (float) (vertex.z * size.z);
+            // 同一个局部投影贯穿六个面或整颗球，条纹在棱、经度接缝与两极处连续。
+            float u = (x + y + z) * 0.65f - phase;
+            surface.addVertex(pose, x, y, z).setUv(u, 0.5f).setColor(0xFF000000 | rgb);
+        }
+        VertexConsumer lines = border.get();
+        for (RangeMesh.Edge edge : edges) {
+            lineVertex(lines, pose, edge.start(), edge.direction(), size, rgb);
+            lineVertex(lines, pose, edge.end(), edge.direction(), size, rgb);
+        }
+    }
+
+    private static void lineVertex(VertexConsumer lines, PoseStack.Pose pose, Vec3 v, Vec3 direction, Vec3 size, int rgb) {
+        lines.addVertex(pose, (float) (v.x * size.x), (float) (v.y * size.y), (float) (v.z * size.z))
+            .setColor(0xD0000000 | (rgb & 0xFFFFFF))
+            .setNormal(pose, (float) direction.x, (float) direction.y, (float) direction.z);
     }
 }
