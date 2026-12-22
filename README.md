@@ -79,6 +79,8 @@ port.close();
 
 双向邻接表记录反向槽位，删边时用尾元素填补空位，不再扫描对端整张表。移动后只替换变化的邻接边，并在添加新边时判定是否需要并网，不再为此重扫全部邻居。合网保留较大的成员集合；删边存在公共邻居时，可以直接证明两端仍连通。无法证明时在受影响分量内进行广度优先搜索，不能把“没找到两跳路径”当成断网。空间索引不改变相切、桥接或拆网语义。
 
+密集球网的单端口平移也可直接计算邻居差集。当原邻居至少 32 个、半径不变且位移不超过 1 格时，查询能同时包住新旧范围的最小轴对齐包围盒，逐项比较两个位置下的精确相交结果。至多 8 条边发生变化时，先全部增删，再在最终图上验证替代路径；超过 8 条就丢弃这份差集，按完整邻居列表处理。只减少中间写入，不推迟本次功率结算或事件。
+
 ### 4. 实时功率与事件
 
 所有写入在同一世界线程完成。发电与用电分别为非负整数，全网分别用 `long` 汇总。`GridState` 包含电网编号、元件数、发电、用电；编号取成员中最小的端口编号。已接入且发电不小于用电时 `working()` 为真。灯在过载时保留原需求，防止停机撤销需求导致反复通断。
@@ -111,6 +113,7 @@ network.batch(batch -> {
 - [PowerRangeRenderEvents](test/src/main/java/dev/anvilcraft/powertest/client/PowerRangeRenderEvents.java) 在提取阶段按服务端电网编号分组，灯是负载而非可视范围源。客户端不通过可见设备重新猜拓扑。[PowerRangeRenderer](power/src/main/java/dev/anvilcraft/power/client/PowerRangeRenderer.java) 对编号做哈希并映射至 HSV 色相。拆网和合网后以新编号为准，颜色不作为存档标识。
 - 底色、条纹和边线分层绘制，共用同一份裁剪后的外壳。底色不透明度约 13%，条纹中心约 35%。仅当全网发电小于用电时，条纹改为红色；底色、边框和交线始终使用电网色。缺电状态独立于设备亮灭，零发电、零负载的中继不会告警。供电变化不重建外壳，也不重置条纹相位。
 - 默认由 [RangePipeline](power/src/main/java/dev/anvilcraft/power/client/RangePipeline.java) 使用引擎透明通道绘制解析球面和四元数旋转盒，同时支持改进透明度（OIT）。每帧用当前范围重新拟合同网层次包围盒树。相邻球的根平面收紧光栅化代理和查询边界。每个代理先收集局部候选，普通球直接读取球心与半径，盒子与重合球通过叶节点地址保留基轴和相同表面的取舍顺序。候选超出预算或像素覆盖范围过大时查询完整树，不截断候选。每个像素求射线的进入与离开交点，剔除同网内部面，在外壳上绘制交线、边框与球面经纬线。
+- 同网有至少 128 个可见范围时，[SurfaceCandidates](power/src/main/java/dev/anvilcraft/power/client/SurfaceCandidates.java) 用每个代理向外扩 1 格的边界跨帧缓存候选叶地址。只有所有新代理都在各自扩张盒内时才复用，且逐帧用当前边界和形状复核。镜头快速移动、成员数量改变、候选表溢出时按完整树查询。候选表只记相对下标和判定所需的边界，不保留世界、设备或上一帧的渲染缓冲。
 - 原来的 [MeshUnion](power/src/main/java/dev/anvilcraft/power/client/MeshUnion.java) 凸面片裁剪路径保留为兼容与对照。需要它时向**游戏 JVM** 传 `-Danvilpower.cpuRenderer=true`，不是给 Gradle 守护进程传参。大规模动态电网不建议使用此模式。
 - 表面按世界坐标投影 `u = 0.65 × (x + y + z) − (gameTime % 40 + partialTick) / 40`。整帧减去相机附近的整数纹理周期以保留远坐标精度。条纹穿过盒棱、球面与交线时相位一致，40 个游戏刻滚动一周。提交阶段由 [PowerRangeFrame](power/src/main/java/dev/anvilcraft/power/client/PowerRangeFrame.java) 读取提取好的几何和颜色，不再访问实体或世界。
 
@@ -134,7 +137,7 @@ network.batch(batch -> {
 
 ## 性能
 
-[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、区块装卸与自动存档分段计时、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
+[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、同场校验开销对照、区块装卸与自动存档分段计时、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
 
 ## 验证
 

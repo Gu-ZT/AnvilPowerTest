@@ -1,0 +1,4 @@
+phase,server_grid,client_grid,ports,tracked,movers,surfaces,edges,detached,attached,wire_peak_ms,frame_peak_ms,tick_peak_ms,at_tick_peak,wire_ms,wait_ms
+0,1,1,2048,2048,512,2048,10316,0,0,13.9076,79.8623,53.1342,372,13.9076,0.1292
+1,0,0,0,0,0,0,0,2048,0,31.86,162.371,982.604,559,14.4608,841.5171
+2,2049,2049,2048,2048,512,2048,10307,2048,2048,7.8313,64.1771,380.3212,737,0,330.7615

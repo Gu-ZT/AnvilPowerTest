@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第四阶段](2026-12-23-phase4/README.md) | 帧内分段对照、跨帧外壳候选缓存与密集球网平移差分；正式六轮、OIT 和真实区块往返 |
 | [2026-12-23 · 第三阶段](2026-12-23-phase3/README.md) | 批量建图、显示附件与客户端区块缓存，分段定位自动存档及远距离传送长刻 |
 | [2026-12-22 · 第二阶段](2026-12-22-phase2/README.md) | 混合范围 OIT、紧凑空间桶和剖分复用；全效果六轮、首次连线、区块往返和独立库复测 |
 | [2026-12-22 · 重构后](2026-12-22-refactor/README.md) | 2,048 / 512 全效果六轮，原 15 组复测，真实区块往返、存档对照、旋转混合场景和万端口测试 |
@@ -20,6 +21,19 @@
 - `:test:runPerfClient` 默认 `acceptance`：空场后交替运行单层和双层各三轮，每轮采样 64 秒。启动、生成世界、预热和切换另计。快速检查可加 `'-Pperf.repeats=1' '-Pperf.seconds=8'`，不算正式验收。
 - `:test:perfReport` 用 [report.cjs](../../test/src/perf/report.cjs) 读取 `run/{frames,ticks,stages}.csv`，写到 `test/build/perf/{game.csv,report.md}`。**在开始下一次游戏前先归档这些文件**，同名输出会覆盖。`valid` 检查窗口、跟踪、可见性、实际外壳提交数、透明度子通道数、线段是否存在和每刻移动次数；第三阶段起还对显示源逐帧核对服务端网号、缺电和亮灭，`view_mismatches` 是不一致的源次数总计，关闭显示或旧版数据留空。以上不代表逐像素图形正确。`steady` 是逐场景的四个稳态指标；`hot_switch` 只评估有实际整网拔插的场景，核对拔插、显示预热帧和预热刻是否均低于 100 ms；不包含整个场景的创建、另测的区块切换或异步首批连线等待。`first_links` 单列从首帧开始到首次有连线是否少于 100 ms，无连线场景留空。不要仅凭 `steady` 宣称没有卡顿。
 - `:test:perfCore` 在独立 JVM 运行 [CoreBench](../../test/src/perf/java/dev/anvilcraft/powertest/CoreBench.java)，结果在 `test/build/perf/core.csv`。`runPerfClient` 和 `perfCore` 可以分别加 `'-Pperf.jfr=true'`，生成 `game.jfr` 或 `core.jfr`；录制时的耗时不要混入正式成绩。
+
+### 客户端同场对照
+
+```powershell
+./gradlew.bat :test:runPerfClient '-Pperf.suite=audit'
+node test/src/perf/audit.cjs test/build/perf/run
+```
+
+[audit](../../test/src/perf/java/dev/anvilcraft/powertest/FrameAudit.java) 在一次启动内依次跑空场、2,048 个中继的单层和双层布局。每个非空布局在**同一张电网**上按 `FVN / VNF / NFV / VFN / FNV / NVF` 轮换，每窗 3 秒，共 54 秒。每种模式都出现在每个组内位置两次。`seconds`、`repeats`、`display` 不覆盖这个方案。使用默认普通透明，不要额外开 OIT 或资源重载。
+
+- `F` 完整校验显示源、可见性、网号、缺电与亮灭。`V` 保留可见性和连线端点扫描，跳过网号、缺电与亮灭核对。`N` 只取跟踪集合大小，跳过压测器的逐源循环；**游戏自身仍照常提取并渲染所有效果**。三种模式均检查外壳提交、连线非空、移动数和窗口尺寸。未执行的校验在帧日志里写零，不是通过的证明。
+- [audit.cjs](../../test/src/perf/audit.cjs) 复核窗口顺序、帧时钟及场景，输出 `test/build/perf/audit.csv`。`verify_ms` 是压测器检查耗时，`extract_ms` 和 `submit_ms` 分别是世界渲染状态提取事件、自定义几何提交事件的监听器区间，均为每帧平均墙钟耗时。`submit_ms` 包含准备与上传命令，不代表 GPU 绘制时间或引擎后续执行的几何回调。窗口按帧开始时间划分；汇总 FPS 用总帧数除以总秒数。
+- `audit` 故意跳过部分诊断，不能用 `perfReport` 替代正式六轮。反之也不能把 `acceptance` 送给 `audit.cjs`。
 
 ### 分段诊断
 
