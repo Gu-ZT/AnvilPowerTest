@@ -33,7 +33,21 @@ const rows = stages.map(s => {
         ['true', 'false'].includes(s.oit) && f.every(x => x.oit_passes === passes);
     const checkViews = (shell || lines) && f[0].view_mismatches !== undefined;
     const views = checkViews ? f.reduce((n, x) => n + x.view_mismatches, 0) : '';
-    const valid = stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
+    const measured = s.placement !== undefined;
+    const peaks = [s.slice_max_ns, s.setup_frame_ns, s.setup_tick_ns, s.setup_post_ns];
+    // Minecraft's tick counter excludes Post work and time spent between ticks. Do not let a good P99 hide a long gap.
+    const all = [...warm, ...t];
+    const intervals = all.slice(1).map((x,i) => x.end_ns - all[i].end_ns);
+    const post = Math.max(...intervals.slice(warm.length));
+    // Include the gap crossing from warmup to the first sampled tick, even if the screenshot has already been taken.
+    const warmPost = Math.max(0, ...intervals.slice(0, warm.length));
+    const placementMatches = !measured || (['burst', 'staged'].includes(s.placement) && s.placement === stages[0].placement &&
+        all.every((x,i) => !i || (x.server_tick === all[i-1].server_tick + 1 && intervals[i-1] > 0)) &&
+        [s.wall_ns, s.setup_ns, s.host_ns].every(Number.isFinite) && Number.isInteger(s.slices) && s.slices >= 1 &&
+        (s.placement !== 'burst' || (s.slices === 1 && s.wall_ns === s.setup_ns)) &&
+        peaks.every(x => Number.isFinite(x) && x > 0) && s.wall_ns >= s.setup_ns && s.setup_ns >= s.slice_max_ns &&
+        s.setup_ns >= s.host_ns && s.host_ns >= 0 && s.setup_ns <= s.slices * s.slice_max_ns);
+    const valid = placementMatches && stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
         (!checkViews || x.view_mismatches === 0) && x.tracked === s.n &&
         x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
         x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
@@ -60,7 +74,15 @@ const rows = stages.map(s => {
         oit_passes_min:subpasses[0] ?? '',
         oit_passes_max:subpasses.at(-1) ?? '',
         view_mismatches:views, first_links:lines && s.n > 1 ? valid && s.links_ready_ns > 0 && s.links_ready_ns < 100e6 : '', valid,
-        steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : ''};
+        steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : '',
+        placement:s.placement ?? '', slices:s.slices ?? '', wall_ms:measured ? s.wall_ns/1e6 : '',
+        slice_max_ms:measured ? s.slice_max_ns/1e6 : '', setup_frame_ms:measured ? s.setup_frame_ns/1e6 : '',
+        setup_tick_ms:measured ? s.setup_tick_ns/1e6 : '', setup_post_ms:measured ? s.setup_post_ns/1e6 : '',
+        no_setup_stall:measured ? valid && Math.max(...peaks) < 100e6 : '',
+        warm_post_ms:measured && warm.length ? warmPost/1e6 : '',
+        no_warm_stall:measured && warm.length ? valid && hot && warmPost < 100e6 : '',
+        post_max_ms:measured ? post/1e6 : '',
+        no_sample_stall:measured ? valid && post < 100e6 && frame.at(-1) < 100 && tick.at(-1) < 100 : ''};
 });
 const columns = Object.keys(rows[0]);
 const write = (name, lines) => fs.writeFileSync(path.join(root, '..', name), lines.join('\n') + '\n');

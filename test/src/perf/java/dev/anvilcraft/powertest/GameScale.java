@@ -37,6 +37,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /// Only loaded by runPerfClient. Server owns devices, render thread owns samples; active/request hand off phases.
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
@@ -53,7 +54,8 @@ public final class GameScale {
     private static volatile long hostTime;
     private static volatile long detachTime;
     private static volatile long attachTime;
-    private static long setupStart;
+    private static volatile PlacementTrial placement;
+    private static volatile String placementFields;
     private static long warmMax;
     private static long linksReady;
     private static long firstShown;
@@ -136,7 +138,8 @@ public final class GameScale {
                 + (FrameAudit.ENABLED ? ",window,audit,verify_ns,submit_ns" : ""));
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
-                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit");
+                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit"
+                + PlacementTrial.HEADER);
             String world = "Perf-" + System.currentTimeMillis();
             var settings = new LevelSettings(world, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
@@ -186,12 +189,21 @@ public final class GameScale {
         if (PerfTrace.ENABLED) {
             PerfTrace.record(server, serverStage);
         }
+        if (placement != null) {
+            placement.sample(server);
+        }
         if (ChunkProbe.ENABLED && serverStage == 1) {
             if (ChunkProbe.tick(level, moves)) {
                 PerfTrace.close();
                 ticks.close();
                 quit = true;
+            } else if (!placement.pending.finished()) {
+                advance(level);
             }
+            return;
+        }
+        if (placement != null && !placement.pending.finished()) {
+            advance(level);
             return;
         }
         if (request >= 0) {
@@ -217,20 +229,17 @@ public final class GameScale {
             if (ChunkProbe.ENABLED) {
                 ChunkProbe.resetFrames();
             }
-            PerfTrace.label("setup");
-            setupStart = System.nanoTime();
-            level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
-                PerfTrace.HOST.begin();
-                setup(level, SCENES.get(serverStage));
-                PerfTrace.HOST.end();
-                hostTime = System.nanoTime() - setupStart;
-            });
-            setupTime = System.nanoTime() - setupStart;
-            settle = serverStage == 0 ? 180 : 40;
-            System.out.println("PERF SETUP " + serverStage + " " + SCENES.get(serverStage) + " ms=" + setupTime / 1e6);
+            placement = new PlacementTrial();
+            if (PlacementTrial.MODE.equals("staged") && serverStage > 0) {
+                setup(level, SCENES.get(serverStage), placement.pending);
+                advance(level);
+            } else {
+                placement.burst(level.getData(AnvilPowerTest.NETWORK), () -> setup(level, SCENES.get(serverStage), Runnable::run));
+                placed();
+            }
             return;
         }
-        // 放置与电网接入分开计量。保留原来的整场摆放突发，并在全部真实宿主就绪后再整网拔插。
+        // 不论搭建方式，全部宿主就绪后的热拔插仍是整网一次提交。
         if (!MixedProbe.ENABLED && settle > 0 && serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
             if (settle == 25) {
                 detachTime = switchAll(level, false);
@@ -256,6 +265,8 @@ public final class GameScale {
             if (n != SCENES.get(serverStage).count() + load) {
                 throw new IllegalStateException("Unexpected network size " + n);
             }
+            placementFields = placement.fields();
+            placement = null;
             active = serverStage;
             return;
         }
@@ -302,7 +313,22 @@ public final class GameScale {
         return elapsed;
     }
 
-    private static void setup(ServerLevel level, PerfScene scene) {
+    private static void advance(ServerLevel level) {
+        placement.advance(level.getData(AnvilPowerTest.NETWORK));
+        if (placement.pending.finished()) {
+            placed();
+        }
+    }
+
+    private static void placed() {
+        setupTime = placement.work;
+        hostTime = placement.host;
+        settle = serverStage == 0 ? 180 : 40;
+        System.out.println("PERF SETUP " + serverStage + " " + SCENES.get(serverStage) + " ms=" + setupTime / 1e6
+            + " placement" + placement.fields());
+    }
+
+    private static void setup(ServerLevel level, PerfScene scene, Consumer<Runnable> operations) {
         List<BlockPos> places = new ArrayList<>();
         List<BlockPos> eligible = new ArrayList<>();
         for (int y = 0; y < scene.layers(); y++) {
@@ -324,45 +350,54 @@ public final class GameScale {
         if (BLOCKS.equals(fixed) && DRONES.size() == scene.moving()) {
             return;
         }
+        // 分批模式下这里仅为生成建造指令的时间，宿主执行与提交由 PlacementTrial 分开累计。
         PerfTrace.BLOCKS.begin();
-        DRONES.forEach(PowerDrone::discard);
+        DRONES.forEach(drone -> operations.accept(drone::discard));
         DRONES.clear();
         for (BlockPos pos : BLOCKS) {
             if (MixedProbe.ENABLED || !fixed.contains(pos)) {
-                level.removeBlock(pos, false);
+                operations.accept(() -> level.removeBlock(pos, false));
             }
         }
         if (MixedProbe.ENABLED) {
             BLOCKS.clear();
-            level.removeBlock(BlockPos.ZERO, false);
+            operations.accept(() -> level.removeBlock(BlockPos.ZERO, false));
         }
         BLOCKS.retainAll(fixed);
         for (BlockPos pos : places) {
             if (fixed.contains(pos) && BLOCKS.add(pos)) {
-                level.setBlock(pos, AnvilPowerTest.LINK_RELAY.getDefaultState(), Block.UPDATE_CLIENTS);
-                if (level.getBlockEntity(pos) instanceof DeviceBlockEntity device) {
-                    device.attach();
-                }
+                operations.accept(() -> {
+                    level.setBlock(pos, AnvilPowerTest.LINK_RELAY.getDefaultState(), Block.UPDATE_CLIENTS);
+                    if (level.getBlockEntity(pos) instanceof DeviceBlockEntity device) {
+                        device.attach();
+                    }
+                });
             }
         }
         if (MixedProbe.ENABLED) {
-            MixedProbe.setup(level, places.stream().filter(fixed::contains).toList(), scene.count());
+            operations.accept(() -> MixedProbe.setup(level, places.stream().filter(fixed::contains).toList(), scene.count()));
         }
         PerfTrace.BLOCKS.end();
         PerfTrace.DRONES.begin();
+        final int origin = level.getServer().getTickCount();
         for (int i = 0; i < scene.moving(); i++) {
             Vec3 base = Vec3.atCenterOf(eligible.get(i));
             int phase = (37 * i) % 160;
-            var drone = new PowerDrone(AnvilPowerTest.LINK_RELAY_DRONE.get(), level);
-            drone.seedPhase(phase);
-            double offset = PowerDrone.amplitude * Math.sin(2 * Math.PI * phase / 160);
-            drone.setPos(base.x + offset, base.y - drone.getBbHeight() / 2, base.z);
-            if (!level.addFreshEntity(drone)) {
-                throw new IllegalStateException("Failed to spawn drone");
-            }
-            DRONES.add(drone);
+            operations.accept(() -> spawn(level, base, phase + (level.getServer().getTickCount() - origin)));
         }
         PerfTrace.DRONES.end();
+    }
+
+    // 以同一个世界刻作为相位原点，先放下的运动元件不暂停，后放下的元件追上同一时间线。
+    private static void spawn(ServerLevel level, Vec3 base, int phase) {
+        var drone = new PowerDrone(AnvilPowerTest.LINK_RELAY_DRONE.get(), level);
+        drone.seedPhase(phase);
+        double offset = PowerDrone.amplitude * Math.sin(2 * Math.PI * Math.floorMod(phase, 160) / 160);
+        drone.setPos(base.x + offset, base.y - drone.getBbHeight() / 2, base.z);
+        if (!level.addFreshEntity(drone)) {
+            throw new IllegalStateException("Failed to spawn drone");
+        }
+        DRONES.add(drone);
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -423,6 +458,10 @@ public final class GameScale {
     public static void frame(RenderFrameEvent.Post event) {
         long now = System.nanoTime();
         long interval = now - last;
+        PlacementTrial building = placement;
+        if (building != null && last > 0) {
+            building.frame(interval);
+        }
         if (ChunkProbe.ENABLED && last > 0) {
             ChunkProbe.frame(interval, tracked, displayedGrid);
         }
@@ -478,7 +517,8 @@ public final class GameScale {
             String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
                 + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
                 + mc.getFramerateLimitTracker().getThrottleReason() + "," + hostTime + "," + detachTime + "," + attachTime + ","
-                + warmMax + "," + linksReady + "," + MixedProbe.boxes(scene.count()) + "," + Boolean.getBoolean("power.oit");
+                + warmMax + "," + linksReady + "," + MixedProbe.boxes(scene.count()) + ","
+                + Boolean.getBoolean("power.oit") + placementFields;
             System.out.println("PERF DRAW " + id + " oit=" + mc.options.improvedTransparency().get()
                 + " passes=" + PowerRangeRenderEvents.oitPasses + " preset=" + mc.options.graphicsPreset().get()
                 + " vsync=" + mc.options.enableVsync().get());

@@ -53,7 +53,7 @@ neoForge.runs.create('perfClient') {
     systemProperty 'power.trace', trace.toString()
     systemProperty 'power.run', game.absolutePath
     ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display',
-        'seed', 'amplitude', 'control', 'reload', 'oit', 'travel'].each { key ->
+        'seed', 'amplitude', 'control', 'reload', 'oit', 'travel', 'placement'].each { key ->
         if (project.hasProperty("perf.$key")) systemProperty "power.$key", project.property("perf.$key").toString()
     }
     if (project.hasProperty('perf.jfr')) {

@@ -117,7 +117,12 @@ public final class PowerNetwork {
                 affected.add(port);
             }
         });
+        boolean additionsOnly = grids.isEmpty();
         if (this.index.insertBatch(affected, grids)) {
+            if (additionsOnly && grids.size() == 1) {
+                this.extend(grids.iterator().next(), affected);
+                return;
+            }
             this.publishConnected(affected);
             return;
         }
@@ -247,6 +252,21 @@ public final class PowerNetwork {
             id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
         }
         grid.publish(new GridState(id, grid.members.size(), generation, demand), this.notifications);
+    }
+
+    // 旧网没有删边，且每个新端口均已由索引证明可沿先前端口到达这个唯一的旧网。
+    private void extend(PowerGrid grid, Set<PowerPort> additions) {
+        GridState before = grid.state;
+        long generation = before.generation();
+        long demand = before.demand();
+        for (PowerPort port : additions) {
+            generation += port.power().generation();
+            demand += port.power().demand();
+        }
+        grid.publish(new GridState(before.id(), before.size() + additions.size(), generation, demand), this.notifications);
+        for (PowerPort port : additions) {
+            grid.add(port, this.notifications);
+        }
     }
 
     private void publishConnected(Set<PowerPort> members) {

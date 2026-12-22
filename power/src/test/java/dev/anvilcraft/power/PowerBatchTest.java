@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,47 @@ class PowerBatchTest {
         assertEquals(new GridState(id, 2, 0, 7), consumer.state());
         assertEquals(List.of(producer.state(), consumer.state()), this.events);
         assertEquals(1, other.state().size());
+    }
+
+    @Test
+    void anchoredAppendKeepsOriginalComponentAndPublishesOneFinalState() {
+        var first = this.network.connect(ORIGIN, new Power(11, 0), this.listener);
+        var original = first.grid();
+        List<PowerPort> ports = new ArrayList<>(List.of(first));
+        this.events.clear();
+        this.network.batch(batch -> {
+            for (int i = 1; i <= 128; i++) {
+                ports.add(batch.connect(ORIGIN.at(new Vec3(i * 1.5, 0, 0)), new Power(0, 1), this.listener));
+            }
+            ports.getLast().setPower(new Power(10, 2));
+            batch.connect(ORIGIN, new Power(25, 0), this.listener).close();
+        });
+        assertSame(original, ports.getLast().grid());
+        assertEquals(new GridState(1, 129, 21, 129), first.state());
+        assertEquals(129, this.events.size());
+        assertTrue(this.events.stream().allMatch(first.state()::equals));
+        SpatialUpdateTest.checkComponents(ports);
+    }
+
+    @Test
+    void isolatedCycleAndSecondGridCannotBeMistakenForAppend() {
+        List<PowerPort> ports = new ArrayList<>();
+        ports.add(this.network.connect(ORIGIN, new Power(10, 0), this.listener));
+        this.network.batch(batch -> {
+            for (double x : new double[]{1.5, 6, 6.1, 6.2}) {
+                ports.add(batch.connect(ORIGIN.at(new Vec3(x, 0, 0)), new Power(0, 2), this.listener));
+            }
+        });
+        assertEquals(2, ports.getFirst().state().size());
+        assertEquals(3, ports.getLast().state().size());
+        SpatialUpdateTest.checkComponents(ports);
+        this.network.batch(batch -> {
+            for (double x : new double[]{3, 4.5}) {
+                ports.add(batch.connect(ORIGIN.at(new Vec3(x, 0, 0)), new Power(0, 2), this.listener));
+            }
+        });
+        assertEquals(new GridState(1, 7, 10, 12), ports.getLast().state());
+        SpatialUpdateTest.checkComponents(ports);
     }
 
     @Test

@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第七阶段](2026-12-23-phase7/README.md) | 分批建场与纯追加批次、单批与总时长、六轮全效果最长停顿及 OIT |
 | [2026-12-23 · 第六阶段](2026-12-23-phase6/README.md) | 世界元数据快照写入、跨盘对照、读写屏障和备份验证 |
 | [2026-12-23 · 第五阶段](2026-12-23-phase5/README.md) | 传送取栈、巡检落点与卸载预算；单层和双层往返、等待与卡顿分别计时 |
 | [2026-12-23 · 第四阶段](2026-12-23-phase4/README.md) | 帧内分段对照、跨帧外壳候选缓存与密集球网平移差分；正式六轮、OIT 和真实区块往返 |
@@ -23,6 +24,18 @@
 - `:test:runPerfClient` 默认 `acceptance`：空场后交替运行单层和双层各三轮，每轮采样 64 秒。启动、生成世界、预热和切换另计。快速检查可加 `'-Pperf.repeats=1' '-Pperf.seconds=8'`，不算正式验收。
 - `:test:perfReport` 用 [report.cjs](../../test/src/perf/report.cjs) 读取 `run/{frames,ticks,stages}.csv`，写到 `test/build/perf/{game.csv,report.md}`。**在开始下一次游戏前先归档这些文件**，同名输出会覆盖。`valid` 检查窗口、跟踪、可见性、实际外壳提交数、透明度子通道数、线段是否存在和每刻移动次数；第三阶段起还对显示源逐帧核对服务端网号、缺电和亮灭，`view_mismatches` 是不一致的源次数总计，关闭显示或旧版数据留空。以上不代表逐像素图形正确。`steady` 是逐场景的四个稳态指标；`hot_switch` 只评估有实际整网拔插的场景，核对拔插、显示预热帧和预热刻是否均低于 100 ms；不包含整个场景的创建、另测的区块切换或异步首批连线等待。`first_links` 单列从首帧开始到首次有连线是否少于 100 ms，无连线场景留空。不要仅凭 `steady` 宣称没有卡顿。
 - `:test:perfCore` 在独立 JVM 运行 [CoreBench](../../test/src/perf/java/dev/anvilcraft/powertest/CoreBench.java)，结果在 `test/build/perf/core.csv`。`runPerfClient` 和 `perfCore` 可以分别加 `'-Pperf.jfr=true'`，生成 `game.jfr` 或 `core.jfr`；录制时的耗时不要混入正式成绩。
+
+### 分批搭建与峰值检查
+
+```powershell
+./gradlew.bat :test:runPerfClient '-Pperf.placement=staged' '-Pperf.latency=g1' '-Pperf.snapshot=true'
+./gradlew.bat :test:perfReport
+```
+
+`placement=burst`（默认）一次执行整个建造计划。`staged` 在世界线程每刻执行一批，至多 160 条宿主指令，已用 6 ms 就不再取下一条，不会打断当前指令、结算或通知。分批是宿主主动选择的建造语义，不是推迟电网接入。`chunks` 仍在建造期间持续绘制；正式六轮仍在全部放完、整网拔插和稳定后才打开显示。对照方法见[第七阶段](2026-12-23-phase7/README.md)。
+
+- `setup_ms` 是累计工作，`host_ms` 含计划生成和实际世界操作，`commit_ms` 含图结算和通知。`slices`、`slice_max_ms` 和 `wall_ms` 分别是批数、最慢一批、从开始计划到最后一次提交返回的总时间。分段探针在 `staged` 下的 `blocks`、`drones` 仅计生成指令，`slice` 标记实际批次。
+- `no_setup_stall` 要求最大单批和建场至开放显示的最大帧、游戏刻、相邻 Post 间隔（`setup_frame_ms`、`setup_tick_ms`、`setup_post_ms`）都小于 100 ms。`no_warm_stall` 在热切换检查的基础上还检查预热及跨入正式采样的 Post 间隔（`warm_post_ms`），显示预热帧仍只计截图前。`no_sample_stall` 对正式采样期间的帧、游戏刻及相邻 Post 间隔（`post_max_ms`）做同样检查。与 `steady`、`hot_switch`、`first_links` 分开判断。旧记录没有该计时则留空。
 
 ### 世界元数据快照（实验，默认关闭）
 

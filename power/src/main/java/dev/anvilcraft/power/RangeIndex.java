@@ -66,13 +66,19 @@ final class RangeIndex {
         if (this.layers.isEmpty() && ports.size() >= 64) {
             return this.build(ports);
         }
+        // 纯追加时，插入瞬间的邻居只可能是旧端口或同批前驱。每步都有前驱且只接触一个旧分量，
+        // 则无需遍历整个旧图。必须立即判断，不能用后续接入的端口给脱离旧网的环作证。
+        boolean anchored = affected.isEmpty() && !ports.isEmpty();
         for (PowerPort port : ports) {
             if (port.reindex) {
                 this.insert(port, affected);
+                if (port.neighbors.isEmpty()) {
+                    anchored = false;
+                }
                 port.reindex = false;
             }
         }
-        return false;
+        return anchored && affected.size() == 1;
     }
 
     private boolean build(SequencedSet<PowerPort> ports) {
