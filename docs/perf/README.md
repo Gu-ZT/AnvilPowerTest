@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第八阶段](2026-12-23-phase8/README.md) | 逐帧归并与安全点对齐、玩家保存分段，四次 G1 往返与两次 Shenandoah 对照 |
 | [2026-12-23 · 第七阶段](2026-12-23-phase7/README.md) | 分批建场与纯追加批次、单批与总时长、六轮全效果最长停顿及 OIT |
 | [2026-12-23 · 第六阶段](2026-12-23-phase6/README.md) | 世界元数据快照写入、跨盘对照、读写屏障和备份验证 |
 | [2026-12-23 · 第五阶段](2026-12-23-phase5/README.md) | 传送取栈、巡检落点与卸载预算；单层和双层往返、等待与卡顿分别计时 |
@@ -76,6 +77,9 @@ node test/src/perf/trace.cjs test/build/perf/run chunks
 - `interval` 是相邻两次服务端 Post 采样间隔，包括空闲、刻间任务和上一次 Post 驱动的操作。`tick` 是游戏对本刻的计时。`setup` / `attach` / `detach` 由上一次 Post 发起；区块测试的手动保存同理。自动存档则在游戏刻内。
 - `host` 包含宿主创建和端口暂存；`blocks` 包含上一场的清理，`drones` 是生成移动实体。`commit` 是图结算（含 `rebuild`），`dispatch` 是批次通知（含 `view`）。`view` 计 `RangeSource.publish` 调用，不代表实际发包数量。常规报告里的 `commit_ms` 是建场总时间减去宿主时间，**包含通知**。
 - `level` 包含 `cache`、`manager`、`tracking`；`broadcast` 计区块变更广播。`connection` 包含 `player`。`wait` 是主线程同步获取区块时的 `managedBlock` 区间，可包含其他任务，不是纯磁盘 IO。`save` 包含玩家、区块、实体和元数据，`file` 是元数据写入 `level.dat` 路径的时间（含压缩和替换文件）。嵌套计时不可累加。
+
+- 第八阶段起，`trace.cjs` 保留所有帧、刻或 Post 间隔达到 100 ms 的 `stall` 区间。`frame_extract_ms`、`frame_submit_ms`、`frame_tracked` 对应同一段内最长帧，`tracked` 则是服务端采样时最近一帧的值。`uptime_ms` 和 `frame_uptime_ms` 分别是 Post 和最长帧结束时的 JVM 运行时间；`post_pause_ms`、`frame_pause_ms` 从同次 `perf-jvm.log` 估算与安全点的重合时间（毫秒精度），不是归因，无日志则留空。
+- `players` 可细分为 `player_data`、`stats`、`advancements`。`between` 为引擎等待下一刻并处理任务的时间，`park` 计等待任务，`slice` 包含一批世界操作及提交，不含计划生成。后面三个计时从第八阶段的 Shenandoah 对照开始记录。
 
 ### 其他场景
 

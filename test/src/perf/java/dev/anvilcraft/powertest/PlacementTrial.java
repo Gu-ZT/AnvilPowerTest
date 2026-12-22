@@ -60,7 +60,9 @@ final class PlacementTrial {
         if (this.slices == 0) {
             planning = before - this.start;
         }
+        PerfTrace.SLICE.begin();
         this.host += planning + this.pending.advance(network, 160, 6_000_000L);
+        PerfTrace.SLICE.end();
         long end = System.nanoTime();
         long elapsed = end - before + planning;
         this.work += elapsed;

@@ -112,7 +112,7 @@ public final class GameScale {
             if (PerfTrace.ENABLED) {
                 PerfTrace.open();
             }
-            if (FrameAudit.ENABLED) {
+            if (FrameAudit.ENABLED || ChunkProbe.ENABLED) {
                 NeoForge.EVENT_BUS.register(FrameAudit.class);
             }
             if (ChunkProbe.ENABLED) {
@@ -463,7 +463,8 @@ public final class GameScale {
             building.frame(interval);
         }
         if (ChunkProbe.ENABLED && last > 0) {
-            ChunkProbe.frame(interval, tracked, displayedGrid);
+            ChunkProbe.frame(interval, tracked, displayedGrid, extractTime, FrameAudit.takeSubmit());
+            extractTime = 0;
         }
         last = now;
         int id = extracted;

@@ -4,6 +4,7 @@ import net.minecraft.server.MinecraftServer;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -12,7 +13,7 @@ import java.util.Locale;
 public enum PerfTrace {
     HOST, BLOCKS, DRONES, COMMIT, REBUILD, DISPATCH, VIEW,
     LEVEL, CACHE, BROADCAST, DISTANCE, UNLOAD, MANAGER, TRACKING, CONNECTION, PLAYER, WAIT, SEND,
-    SAVE, PLAYERS, CHUNKS, ENTITIES, METADATA, FILE, WRITE, REPLACE;
+    SAVE, PLAYERS, CHUNKS, ENTITIES, METADATA, FILE, WRITE, REPLACE, PLAYER_DATA, STATS, ADVANCEMENTS, BETWEEN, PARK, SLICE;
 
     static final boolean ENABLED = Boolean.getBoolean("power.trace");
     private static final PerfTrace[] PHASES = values();
@@ -26,12 +27,21 @@ public enum PerfTrace {
 
     static void open() throws IOException {
         out = new PrintWriter(Files.newBufferedWriter(Path.of("trace.csv")));
-        out.print("stage,tick,op,interval_ns,tick_ns");
+        out.print("stage,tick,op,interval_ns,tick_ns,uptime_ms");
         for (var phase : PHASES) {
             String name = phase.name().toLowerCase(Locale.ROOT);
             out.print("," + name + "_ns," + name + "_calls");
         }
         out.println();
+    }
+
+    public void time(Runnable task) {
+        this.begin();
+        try {
+            task.run();
+        } finally {
+            this.end();
+        }
     }
 
     public void begin() {
@@ -69,11 +79,12 @@ public enum PerfTrace {
         long[] times = server.getTickTimesNanos();
         long now = System.nanoTime();
         boolean emit = previous != 0 && stage >= 0;
-        if (emit && operation.equals("setup") && COMMIT.calls == 0) {
+        if (emit && (operation.equals("setup") || operation.equals("slice")) && COMMIT.calls == 0) {
             throw new IllegalStateException("Missing perf mixins");
         }
         if (emit) {
             out.print(stage + "," + tick + "," + operation + "," + (now - previous) + "," + times[tick % times.length]);
+            out.print("," + ManagementFactory.getRuntimeMXBean().getUptime());
         }
         for (var phase : PHASES) {
             if (phase.depth != 0) {

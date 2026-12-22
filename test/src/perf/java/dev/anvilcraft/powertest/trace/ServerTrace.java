@@ -10,6 +10,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MinecraftServer.class)
 abstract class ServerTrace {
+    @Inject(method = "waitUntilNextTick", at = @At("HEAD"))
+    private void anvilpower$beginBetween(CallbackInfo callback) {
+        PerfTrace.BETWEEN.begin();
+    }
+
+    @Inject(method = "waitUntilNextTick", at = @At("RETURN"))
+    private void anvilpower$endBetween(CallbackInfo callback) {
+        PerfTrace.BETWEEN.end();
+    }
+
+    @Inject(method = "waitForTasks", at = @At("HEAD"))
+    private void anvilpower$beginPark(CallbackInfo callback) {
+        PerfTrace.PARK.begin();
+    }
+
+    @Inject(method = "waitForTasks", at = @At("RETURN"))
+    private void anvilpower$endPark(CallbackInfo callback) {
+        PerfTrace.PARK.end();
+    }
+
     @Inject(method = "saveEverything", at = @At("HEAD"))
     private void anvilpower$beginSave(CallbackInfoReturnable<Boolean> callback) {
         PerfTrace.SAVE.begin();

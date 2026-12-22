@@ -41,6 +41,40 @@ if (chunks) {
         return !row || row.stage !== t.stage || row.tick_ns !== t.tick_ns;
     })) throw Error('Mismatched trace and tick samples');
 }
+// Both clocks use JVM uptime in milliseconds. The overlap is approximate; it is not an attribution of lost time.
+const log = path.join(root, 'perf-jvm.log');
+const timed = rows[0].uptime_ms !== undefined;
+const profiled = chunks && rows[0].frame_uptime_ms !== undefined;
+const pauses = [];
+if (timed && fs.existsSync(log)) {
+    const regex = /^\[([\d.]+)s\].*?\[safepoint\s*\] Safepoint .*?Total: (\d+) ns/gm;
+    for (const [,time, nanos] of fs.readFileSync(log, 'utf8').matchAll(regex)) {
+        const end = Number(time) * 1000;
+        pauses.push({end, start:end - Number(nanos) / 1e6});
+    }
+}
+function overlap(end, duration) {
+    if (!pauses.length || !end) return '';
+    let total = 0;
+    for (const pause of pauses) {
+        if (pause.start >= end) break;
+        total += Math.max(0, Math.min(end, pause.end) - Math.max(end - duration, pause.start));
+    }
+    return +total.toFixed(4);
+}
+for (const [i,r] of rows.entries()) {
+    if (timed) {
+        if (!(r.uptime_ms > 0) || (i && r.uptime_ms < rows[i-1].uptime_ms)) throw Error('Invalid server uptime');
+        r.post_pause_ms = overlap(r.uptime_ms, r.interval_ns / 1e6);
+    }
+    if (profiled) {
+        if (![r.frame_extract_ns,r.frame_submit_ns,r.frame_tracked,r.frame_uptime_ms].every(n => Number.isInteger(n) && n >= 0) ||
+            (r.frame_ms > 0) !== (r.frame_uptime_ms > 0) || r.frame_extract_ns + r.frame_submit_ns > Math.round(r.frame_ms * 1e6)) {
+            throw Error(`Inconsistent peak frame at tick ${r.tick}`);
+        }
+        r.frame_pause_ms = overlap(r.frame_uptime_ms, r.frame_ms);
+    }
+}
 const fields = Object.keys(rows[0]).filter(k => k.endsWith('_ns'));
 const selected = new Map();
 function select(row, reason) {
@@ -50,6 +84,7 @@ function select(row, reason) {
 for (const row of rows) {
     if (row.op !== 'tick') select(row, row.op);
     if (row.save_calls) select(row, 'save');
+    if (row.interval_ns >= 100e6 || row.tick_ns >= 100e6 || row.frame_ms >= 100) select(row, 'stall');
 }
 const field = chunks ? 'phase' : 'stage';
 for (const id of new Set(rows.map(r => r[field]))) {
@@ -63,6 +98,8 @@ for (const id of new Set(rows.map(r => r[field]))) {
 }
 const extra = chunks ? ['control', 'phase', 'elapsed', 'wire_ms', 'wire_cpu_ms', 'calls', 'frame_ms', 'tracked', 'surfaces', 'edges'] : [];
 if (chunks && rows[0].travel !== undefined) extra.push('travel');
+if (timed) extra.push('uptime_ms', 'post_pause_ms');
+if (profiled) extra.push('frame_tracked', 'frame_uptime_ms', 'frame_pause_ms');
 const header = ['stage', 'tick', 'reason', 'view_calls', 'rebuild_calls', ...fields.map(k => k.slice(0,-3) + '_ms'), ...extra];
 const data = rows.filter(r => selected.has(r)).map(r => [r.stage, r.tick, selected.get(r).join('+'), r.view_calls, r.rebuild_calls,
     ...fields.map(k => +(r[k] / 1e6).toFixed(4)), ...extra.map(k => r[k])]);

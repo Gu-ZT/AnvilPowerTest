@@ -61,7 +61,13 @@ neoForge.runs.create('perfClient') {
     }
     jvmArgument '-Xlog:gc,safepoint:file=perf-jvm.log:uptime,level,tags'
     jvmArgument '-Xmx3200m'
-    if (project.findProperty('perf.latency') != 'g1') {
+    if (project.findProperty('perf.latency') == 'shenandoah') {
+        jvmArgument '-Xms3200m'
+        jvmArgument '-XX:+UseShenandoahGC'
+        jvmArgument '-XX:ConcGCThreads=2'
+        jvmArgument '-XX:ParallelGCThreads=4'
+        systemProperty 'max.bg.threads', '2'
+    } else if (project.findProperty('perf.latency') != 'g1') {
         jvmArgument '-Xms768m'
     }
     programArguments.addAll('--width', '1280', '--height', '720')

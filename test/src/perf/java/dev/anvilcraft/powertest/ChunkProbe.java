@@ -8,18 +8,20 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.lang.management.ManagementFactory;
+import java.lang.management.RuntimeMXBean;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /// Drive actual chunk unload and reload by leaving the tracking area. Control keeps the same hosts, but skips wiring.
 final class ChunkProbe {
     static final boolean ENABLED = "chunks".equals(System.getProperty("power.suite"));
     static final boolean CONTROL = Boolean.getBoolean("power.control");
     private static final String TRAVEL = System.getProperty("power.travel", "direct");
-    private static final AtomicLong FRAME = new AtomicLong();
+    private static final AtomicReference<FramePeak> FRAME = new AtomicReference<>(FramePeak.EMPTY);
+    private static final RuntimeMXBean RUNTIME = ManagementFactory.getRuntimeMXBean();
     private static volatile long displayedGrid;
     private static volatile int tracked;
     private static volatile int surfaces;
@@ -52,7 +54,8 @@ final class ChunkProbe {
         }
         out = new PrintWriter(Files.newBufferedWriter(Path.of("chunks.csv")));
         out.println("control,phase,elapsed,tick_ms,calls,wire_ms,frame_ms,tracked,surfaces,edges,"
-            + "batches,max_batch_size,max_batch_ms,wire_cpu_ms,max_batch_end_uptime_ms,travel,post_ns");
+            + "batches,max_batch_size,max_batch_ms,wire_cpu_ms,max_batch_end_uptime_ms,travel,post_ns,"
+            + "frame_extract_ns,frame_submit_ns,frame_tracked,frame_uptime_ms");
         AnvilPowerTest.wiring = (count, operation) -> {
             calls += count;
             if (!CONTROL) {
@@ -78,15 +81,15 @@ final class ChunkProbe {
 
     static void resetFrames() {
         previous = System.nanoTime();
-        FRAME.set(0);
+        FRAME.set(FramePeak.EMPTY);
     }
 
-    static void frame(long interval, int sources, long gridId) {
+    static void frame(long interval, int sources, long gridId, long extract, long submit) {
         displayedGrid = gridId;
         tracked = sources;
         surfaces = PowerRangeRenderEvents.drawnRanges;
         edges = PowerRangeRenderEvents.emittedLinks;
-        FRAME.accumulateAndGet(interval, Math::max);
+        FRAME.accumulateAndGet(new FramePeak(interval, extract, submit, sources, RUNTIME.getUptime()), FramePeak::longer);
     }
 
     static boolean tick(ServerLevel level, int moving) {
@@ -101,13 +104,15 @@ final class ChunkProbe {
         }
         long[] times = server.getTickTimesNanos();
         long tick = times[server.getTickCount() % times.length];
-        long frame = FRAME.getAndSet(0);
+        FramePeak longestFrame = FRAME.getAndSet(FramePeak.EMPTY);
+        long frame = longestFrame.duration();
         peakFrame = Math.max(peakFrame, frame);
         peakTick = Math.max(peakTick, tick);
         peak = Math.max(peak, work);
         out.println(CONTROL + "," + phase + "," + elapsed + "," + tick / 1e6 + "," + calls + "," + work / 1e6 + "," + frame / 1e6
             + "," + tracked + "," + surfaces + "," + edges + "," + batches + "," + largest + "," + longest / 1e6
-            + "," + cpu / 1e6 + "," + uptime + "," + TRAVEL + "," + interval);
+            + "," + cpu / 1e6 + "," + uptime + "," + TRAVEL + "," + interval
+            + "," + longestFrame.extract() + "," + longestFrame.submit() + "," + longestFrame.tracked() + "," + longestFrame.uptime());
         if (phase == 1) {
             unloaded += calls;
         } else if (phase == 2) {

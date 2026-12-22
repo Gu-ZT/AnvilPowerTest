@@ -48,6 +48,12 @@ public final class FrameAudit {
         submit += System.nanoTime() - begin;
     }
 
+    static long takeSubmit() {
+        long elapsed = submit;
+        submit = 0;
+        return elapsed;
+    }
+
     static String sample() {
         return "," + window + "," + WINDOWS.charAt(window) + "," + verify + "," + submit;
     }
