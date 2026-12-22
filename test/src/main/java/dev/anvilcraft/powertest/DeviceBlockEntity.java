@@ -95,8 +95,8 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
 
     void attach() {
         if (this.level instanceof ServerLevel server && this.port == null) {
-            this.port = server.getData(AnvilPowerTest.NETWORK).connect(this.range, this.power(),
-                PowerNetworkListener.display(this::onGridChanged));
+            AnvilPowerTest.wiring.accept(1, () -> this.port = server.getData(AnvilPowerTest.NETWORK)
+                .connect(this.range, this.power(), PowerNetworkListener.display(this::onGridChanged)));
         } else if (this.level != null && this.level.isClientSide() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
             this.level.getData(AnvilPowerTest.SOURCES).add(this);
         }
@@ -143,8 +143,12 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     }
 
     void detach() {
+        this.detach(false);
+    }
+
+    private void detach(boolean unloading) {
         if (this.port != null) {
-            this.port.close();
+            DeviceUnloads.close(this.level, this.port, unloading);
             this.port = null;
         }
         if (this.level != null && this.level.isClientSide()) {
@@ -154,7 +158,7 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
 
     @Override
     public void onChunkUnloaded() {
-        this.detach();
+        this.detach(true);
         super.onChunkUnloaded();
     }
 

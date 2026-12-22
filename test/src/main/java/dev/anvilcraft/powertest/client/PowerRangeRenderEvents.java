@@ -38,6 +38,7 @@ public final class PowerRangeRenderEvents {
     public static int emittedLinks;
     public static long linkAge;
     public static int drawnRanges;
+    public static int oitPasses;
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
 
@@ -47,6 +48,7 @@ public final class PowerRangeRenderEvents {
     public static void extract(ExtractLevelRenderStateEvent event) {
         emittedLinks = 0;
         drawnRanges = 0;
+        oitPasses = 0;
         linkAge = 0;
         if (!showRanges && !showLinks) {
             RENDERER.clear();
@@ -122,6 +124,7 @@ public final class PowerRangeRenderEvents {
     public static void improved(RenderLevelStageEvent.OitTranslucent event) {
         if (ANALYTIC) {
             drawnRanges = PIPELINE.draw(event.getRenderPass(), event.getOitStage());
+            oitPasses++;
         }
     }
 

@@ -42,3 +42,6 @@ type="required"
 versionRange="[2.0.1,)"
 ordering="AFTER"
 side="BOTH"
+
+[[mixins]]
+config="anvilpowertest.mixins.json"

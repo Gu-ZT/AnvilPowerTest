@@ -77,7 +77,8 @@ public final class PowerDrone extends Entity implements RangeSource {
                     this.publish(after, after.generation() > 0 && after.working(), 0);
                 }
             });
-            this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, listener);
+            AnvilPowerTest.wiring.accept(1, () -> this.port = server.getData(AnvilPowerTest.NETWORK)
+                .connect(range, power, listener));
         } else if (this.level().isClientSide()) {
             this.level().getData(AnvilPowerTest.SOURCES).add(this);
         }
@@ -91,7 +92,7 @@ public final class PowerDrone extends Entity implements RangeSource {
 
     void detach() {
         if (this.port != null) {
-            this.port.close();
+            DeviceUnloads.close(this.level(), this.port, this.getRemovalReason() == RemovalReason.UNLOADED_TO_CHUNK);
             this.port = null;
         }
         if (this.level().isClientSide()) {
@@ -102,7 +103,7 @@ public final class PowerDrone extends Entity implements RangeSource {
     @Override
     public void tick() {
         super.tick();
-        if (this.port != null && !this.paused) {
+        if (this.level() instanceof ServerLevel && !this.paused) {
             double previous = this.offset();
             this.phase = (this.phase + 1) % PERIOD;
             this.setPos(this.getX() + this.offset() - previous, this.getY(), this.getZ());

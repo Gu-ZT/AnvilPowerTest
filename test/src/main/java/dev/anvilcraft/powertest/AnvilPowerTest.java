@@ -16,10 +16,13 @@ import net.neoforged.fml.common.Mod;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 
 @Mod(AnvilPowerTest.ID)
 public final class AnvilPowerTest {
     public static final String ID = "anvilpowertest";
+    // 测试运行器可单独计量真实区块生命周期中的同步接入和断开；普通游戏直接执行。
+    static BiConsumer<Integer, Runnable> wiring = (count, operation) -> operation.run();
     static final AtomicLong SOURCE_IDS = new AtomicLong();
     private static final Registrum REGISTRUM = Registrum.create(ID).defaultCreativeTab(CreativeModeTabs.REDSTONE_BLOCKS);
     public static final BlockEntry<DeviceBlock> GENERATOR = device("generator");
