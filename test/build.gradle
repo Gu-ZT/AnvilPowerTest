@@ -9,12 +9,18 @@ repositories {
 
 dependencies {
     implementation project(':power')
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     ['registrum', 'util', 'network', 'rpc'].each { module ->
         def lib = "dev.anvilcraft.lib:anvillib-${module}-neoforge-26.4:${anvillib_version}"
         implementation lib
         jarJar lib
     }
 }
+
+neoForge.addModdingDependenciesTo(sourceSets.test)
+test { useJUnitPlatform() }
 
 neoForge {
     mods {
@@ -48,6 +54,10 @@ jar { from project(':power').sourceSets.main.output }
 
 // Explicit low-latency profile for the six-core test machine. Do not change launcher or server defaults.
 neoForge.runs.configureEach { run ->
+    if (run.name in ['client', 'perfClient'] && project.findProperty('perf.snapshot') == 'true') {
+        run.systemProperty 'anvilpowertest.snapshots', 'true'
+        if (run.name == 'perfClient') run.systemProperty 'anvilpowertest.verifySnapshot', 'true'
+    }
     if (run.name in ['client', 'perfClient'] && project.findProperty('perf.latency') == 'g1') {
         run.jvmArgument '-Xms2304m'
         run.jvmArgument '-XX:MaxGCPauseMillis=15'

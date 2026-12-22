@@ -141,6 +141,8 @@ network.batch(batch -> {
 
 [性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、同场校验开销对照、区块装卸与自动存档分段计时、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
 
+仅测试宿主提供[可选世界快照](docs/perf/2026-12-23-phase6/README.md)。默认仍使用原版保存；开启时静默非强制保存返回并不代表文件已写完，请只在可丢弃的世界试验。
+
 ## 验证
 
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。

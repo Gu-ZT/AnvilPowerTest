@@ -5,7 +5,15 @@ sourceSets {
         runtimeClasspath += sourceSets.main.runtimeClasspath
     }
 }
+// Optional dedicated volume for the isolated run only. Never point the game at a player's working directory.
 def work = layout.buildDirectory.dir('perf').get().asFile
+if (project.hasProperty('perf.storage')) {
+    def parent = new File(project.property('perf.storage').toString())
+    if (!parent.isAbsolute() || !parent.isDirectory()) {
+        throw new GradleException('perf.storage must name an existing absolute parent directory')
+    }
+    work = new File(parent, 'anvil-power-perf')
+}
 def game = new File(work, 'run')
 def normal = neoForge.mods.anvilpowertest
 // Only the isolated run sees the overlay. Never instrument the game or the library in published jars.

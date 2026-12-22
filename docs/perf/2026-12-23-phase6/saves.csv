@@ -1,0 +1,5 @@
+layers,volume,snapshot,tick,post_ms,save_ms,players_ms,chunks_ms,entities_ms,metadata_ms,file_ms,write_ms,replace_ms,background_ms,verified_bytes,closed_bytes,backup_bytes
+2,default,false,466,359.042,346.9227,29.309,1.8208,24.5666,287.7399,287.5661,184.8358,15.715,,,564,565
+2,alternative,false,468,208.0648,195.9986,31.7904,5.3025,21.0092,133.4451,133.2636,2.3712,63.5483,,,564,565
+2,default,true,466,87.6743,72.9499,43.8275,2.7191,19.8269,2.1871,0,0,0,120.0066,564,564,564
+1,default,true,467,98.5672,88.5926,56.4212,2.2249,22.1398,2.7165,0,0,0,48.6317,562,565,562

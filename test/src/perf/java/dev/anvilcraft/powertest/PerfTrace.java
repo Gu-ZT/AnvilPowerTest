@@ -12,7 +12,7 @@ import java.util.Locale;
 public enum PerfTrace {
     HOST, BLOCKS, DRONES, COMMIT, REBUILD, DISPATCH, VIEW,
     LEVEL, CACHE, BROADCAST, DISTANCE, UNLOAD, MANAGER, TRACKING, CONNECTION, PLAYER, WAIT, SEND,
-    SAVE, PLAYERS, CHUNKS, ENTITIES, METADATA, FILE;
+    SAVE, PLAYERS, CHUNKS, ENTITIES, METADATA, FILE, WRITE, REPLACE;
 
     static final boolean ENABLED = Boolean.getBoolean("power.trace");
     private static final PerfTrace[] PHASES = values();
