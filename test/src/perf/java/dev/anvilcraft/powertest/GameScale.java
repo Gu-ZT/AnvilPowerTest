@@ -175,7 +175,7 @@ public final class GameScale {
             return;
         }
         // 放置与电网接入分开计量。保留原来的整场摆放突发，并在全部真实宿主就绪后再整网拔插。
-        if (serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
+        if (settle > 0 && serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
             if (settle == 25) {
                 detachTime = switchAll(level, false);
             } else if (settle == 24) {
@@ -335,7 +335,7 @@ public final class GameScale {
             samples = 0;
             return;
         }
-        if (!captured) {
+        if (!captured && id > 0) {
             warmMax = Math.max(warmMax, interval);
         }
         if (linksReady == 0 && PowerRangeRenderEvents.emittedLinks > 0) {

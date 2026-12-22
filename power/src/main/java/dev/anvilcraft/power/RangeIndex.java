@@ -54,6 +54,21 @@ final class RangeIndex {
         }
     }
 
+    // 新增和批量重建时，端口已不在索引且旧边已移除；每对端点只访问一次，不做差分和删边证明。
+    void insert(PowerPort port) {
+        PowerRange range = port.range();
+        this.collect(range.bounds());
+        for (int i = 0; i < this.candidates.size(); i++) {
+            PowerPort other = this.candidates.get(i);
+            if (range.intersects(other.range())) {
+                port.neighbors.add(other);
+                other.neighbors.add(port);
+            }
+        }
+        this.candidates.clear();
+        this.add(port);
+    }
+
     boolean refresh(PowerPort port) {
         PowerRange range = port.range();
         this.collect(range.bounds());

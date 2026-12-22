@@ -4,6 +4,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -33,8 +34,7 @@ public final class PowerNetwork {
             return this.active.connect(range, power, listener);
         }
         PowerPort port = this.create(range, power, listener);
-        this.index.add(port);
-        this.index.refresh(port);
+        this.index.insert(port);
         this.join(port, Power.IDLE);
         this.dispatch();
         return port;
@@ -66,6 +66,14 @@ public final class PowerNetwork {
     }
 
     private void commit(PowerBatch batch) {
+        if (batch.changes.entrySet().stream().allMatch(entry -> {
+            PowerPort port = entry.getKey();
+            PendingPort pending = entry.getValue();
+            return !pending.closing && port.grid() != PowerGrid.DETACHED && port.range().equals(pending.range);
+        })) {
+            this.commitPower(batch);
+            return;
+        }
         Set<PowerGrid> grids = new LinkedHashSet<>();
         Set<PowerPort> affected = new LinkedHashSet<>();
         batch.changes.forEach((port, pending) -> {
@@ -95,8 +103,7 @@ public final class PowerNetwork {
                 port.apply(pending);
                 affected.add(port);
                 if (port.reindex) {
-                    this.index.refresh(port);
-                    this.index.add(port);
+                    this.index.insert(port);
                     for (PowerPort other : port.neighbors) {
                         if (other.grid() != PowerGrid.DETACHED) {
                             grids.add(other.grid());
@@ -255,8 +262,20 @@ public final class PowerNetwork {
         }
         grid.state = new GridState(id, grid.members.size(), generation, demand);
         for (PowerPort member : grid.members) {
-            grid.add(member, this.notifications);
+            grid.assignMember(member, this.notifications);
         }
+    }
+
+    private void commitPower(PowerBatch batch) {
+        var states = new LinkedHashMap<PowerGrid, GridState>();
+        batch.changes.forEach((port, pending) -> {
+            GridState state = states.getOrDefault(port.grid(), port.state());
+            long generation = state.generation() - port.power().generation() + pending.power.generation();
+            long demand = state.demand() - port.power().demand() + pending.power.demand();
+            states.put(port.grid(), new GridState(state.id(), state.size(), generation, demand));
+            port.apply(pending);
+        });
+        states.forEach((grid, state) -> grid.publish(state, this.notifications));
     }
 
     private void dispatch() {

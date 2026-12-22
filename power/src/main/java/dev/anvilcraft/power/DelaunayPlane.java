@@ -22,7 +22,7 @@ final class DelaunayPlane {
             v = new Vec3(0, 0, 1);
         }
         v = v.scale(1 / v.length());
-        Vec3 u = v.cross(normal);
+        final Vec3 u = v.cross(normal);
         double extent = 0;
         for (Vec3 center : centers) {
             extent = Math.max(extent, origin.distanceToSqr(center));

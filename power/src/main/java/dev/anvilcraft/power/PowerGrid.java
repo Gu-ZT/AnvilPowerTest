@@ -17,6 +17,10 @@ final class PowerGrid {
 
     void add(PowerPort port, Queue<Runnable> notifications) {
         this.members.add(port);
+        this.assignMember(port, notifications);
+    }
+
+    void assignMember(PowerPort port, Queue<Runnable> notifications) {
         if (!port.displayOnly()) {
             this.detailed.add(port);
         }

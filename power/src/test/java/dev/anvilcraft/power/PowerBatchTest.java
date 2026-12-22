@@ -19,6 +19,25 @@ class PowerBatchTest {
     private final PowerNetworkListener listener = (port, before, after) -> this.events.add(after);
 
     @Test
+    void powerOnlyBatchPreservesMembershipAndPublishesOncePerChangedGrid() {
+        var producer = this.network.connect(ORIGIN, new Power(4, 0), this.listener);
+        var consumer = this.network.connect(ORIGIN, new Power(0, 3), this.listener);
+        var other = this.network.connect(ORIGIN.at(new Vec3(5, 0, 0)), Power.IDLE, this.listener);
+        long id = producer.state().id();
+        this.events.clear();
+        this.network.batch(batch -> {
+            producer.setPower(new Power(0, 0));
+            consumer.setPower(new Power(0, 1));
+            consumer.setPower(new Power(0, 7));
+            other.setPower(new Power(1, 0));
+            other.setPower(Power.IDLE);
+        });
+        assertEquals(new GridState(id, 2, 0, 7), consumer.state());
+        assertEquals(List.of(producer.state(), consumer.state()), this.events);
+        assertEquals(1, other.state().size());
+    }
+
+    @Test
     void creationMotionAndRemovalOnlyNotifyTheFinalState() {
         List<PowerPort> ports = new ArrayList<>();
         this.network.batch(batch -> {
