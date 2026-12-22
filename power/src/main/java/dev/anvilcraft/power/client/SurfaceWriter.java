@@ -132,8 +132,14 @@ final class SurfaceWriter {
                 this.row(start + 2 + i, axis.x, axis.y, axis.z, 0);
             }
             var b = box.bounds();
-            this.bounds(node, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
-            this.bounds(start + 5, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+            if (insideSphere(batch, index, box)) {
+                // 严格内含的盒子既不会改变外壳，也不可能是交线。空包围盒仍保留稳定的节点地址。
+                this.empty(node);
+                this.empty(start + 5);
+            } else {
+                this.bounds(node, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+                this.bounds(start + 5, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+            }
         }
         int color = batch.rgb() + 1;
         this.put(start + 1, 3, batch.deficit() ? -color : color);
@@ -183,6 +189,25 @@ final class SurfaceWriter {
             }
         }
         this.bounds(start + 5, p.x + x0, p.y + y0, p.z + z0, p.x + x1, p.y + y1, p.z + z1);
+    }
+
+    private static boolean insideSphere(SurfaceBatch batch, int leaf, OrientedBox box) {
+        double outer = box.halfSize().length();
+        int end = Math.min(leaf + 17, batch.ranges().size());
+        for (int i = Math.max(0, leaf - 16); i < end; i++) {
+            if (batch.ranges().get(batch.order().index(i)) instanceof Sphere sphere) {
+                double inner = sphere.radius() - outer;
+                if (inner > 0 && sphere.center().distanceToSqr(box.center()) < inner * inner) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void empty(int start) {
+        this.row(start, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, 0);
+        this.row(start + 1, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, 0);
     }
 
     private void bounds(int index, double x, double y, double z, double u, double v, double w) {

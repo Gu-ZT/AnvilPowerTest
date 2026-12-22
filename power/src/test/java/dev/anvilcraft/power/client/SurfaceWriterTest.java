@@ -82,6 +82,19 @@ class SurfaceWriterTest {
         }
     }
 
+    @Test
+    void onlyStrictlyContainedBoxesHaveEmptyProxies() {
+        var box = new OrientedBox(Vec3.ZERO, new Vec3(1, 1, 3), new Quaterniond().rotationY(0.5));
+        var grid = new GridRenderCache(90);
+        for (double x : new double[]{0.25, 5}) {
+            var batch = grid.surfaces(List.of(box, new Sphere(new Vec3(x, 0, 0), 6)), false);
+            var buffer = ByteBuffer.allocate(SurfaceWriter.bytes(2));
+            new SurfaceWriter(buffer, Vec3.ZERO, 2).write(batch);
+            int start = batch.order().index(0) == 0 ? 4 : 11;
+            assertEquals(x < 1, buffer.getFloat((start + 5) * 16) > buffer.getFloat((start + 6) * 16));
+        }
+    }
+
     private static Vec3 point(Random random) {
         return new Vec3(random.nextDouble() * 30, random.nextDouble() * 30, random.nextDouble() * 30);
     }
