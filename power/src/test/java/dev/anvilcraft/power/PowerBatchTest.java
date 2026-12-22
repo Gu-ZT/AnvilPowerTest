@@ -73,6 +73,34 @@ class PowerBatchTest {
     }
 
     @Test
+    void partialRemovalReplacesTheGridIdAndNeverUsesTwoExpiringBridgesAsWitnesses() {
+        List<PowerPort> ports = new ArrayList<>();
+        this.network.batch(batch -> {
+            for (int i = 0; i < 40; i++) {
+                double x = i < 20 ? -1.75 : 1.75;
+                ports.add(batch.connect(ORIGIN.at(new Vec3(x, 0, 0)), new Power(2, 1), this.listener));
+            }
+            ports.add(batch.connect(ORIGIN, Power.IDLE, this.listener));
+            ports.add(batch.connect(ORIGIN, Power.IDLE, this.listener));
+        });
+        this.events.clear();
+        this.network.batch(batch -> {
+            ports.removeFirst().close();
+            ports.removeFirst().close();
+        });
+        assertEquals(42, this.events.size());
+        assertEquals(new GridState(3, 40, 76, 38), ports.getFirst().state());
+        this.events.clear();
+        this.network.batch(batch -> {
+            ports.removeLast().close();
+            ports.removeLast().close();
+        });
+        assertEquals(40, this.events.size());
+        assertNotEquals(ports.getFirst().state().id(), ports.getLast().state().id());
+        SpatialUpdateTest.checkComponents(ports);
+    }
+
+    @Test
     void failuresDoNotLeavePartialChangesAndExpiredHandlesAreRejected() {
         final var other = new PowerNetwork().connect(ORIGIN, Power.IDLE, this.listener);
         final var port = this.network.connect(ORIGIN, Power.IDLE, this.listener);

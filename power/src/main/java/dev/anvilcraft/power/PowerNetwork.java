@@ -4,8 +4,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -65,12 +67,22 @@ public final class PowerNetwork {
     }
 
     private void commit(PowerBatch batch) {
+        if (batch.changes.isEmpty()) {
+            return;
+        }
         if (batch.changes.entrySet().stream().allMatch(entry -> {
             PowerPort port = entry.getKey();
             PendingPort pending = entry.getValue();
             return !pending.closing && port.grid() != PowerGrid.DETACHED && port.range().equals(pending.range);
         })) {
             this.commitPower(batch);
+            return;
+        }
+        // 频繁的小批区块降级只影响少量端口。整网或大批移除仍走一次重建，避免反复作证。
+        PowerGrid original = batch.changes.keySet().iterator().next().grid();
+        if (batch.changes.size() <= original.members.size() / 8 && batch.changes.entrySet().stream()
+            .allMatch(entry -> entry.getValue().closing && entry.getKey().grid() == original)) {
+            this.removeSubset(original, batch.changes.keySet());
             return;
         }
         Set<PowerGrid> grids = new LinkedHashSet<>();
@@ -200,26 +212,40 @@ public final class PowerNetwork {
     }
 
     void disconnect(PowerPort port) {
-        PowerGrid grid = port.grid();
-        this.index.remove(port.range(), port);
-        grid.remove(port);
-        boolean connected = port.canRemove();
-        port.unlink();
-        port.assign(PowerGrid.DETACHED, this.notifications);
-        if (!grid.members.isEmpty()) {
-            if (connected) {
-                GridState old = grid.state;
-                long id = old.id();
-                if (id == port.id()) {
-                    id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
-                }
-                grid.publish(new GridState(id, grid.members.size(), old.generation() - port.power().generation(),
-                    old.demand() - port.power().demand()), this.notifications);
-            } else {
-                this.rebuild(grid.members);
-            }
-        }
+        this.removeSubset(port.grid(), List.of(port));
         this.dispatch();
+    }
+
+    private void removeSubset(PowerGrid grid, Collection<PowerPort> removed) {
+        long id = grid.state.id();
+        long generation = grid.state.generation();
+        long demand = grid.state.demand();
+        boolean connected = true;
+        boolean replaceId = false;
+        for (PowerPort port : removed) {
+            this.index.remove(port.range(), port);
+            grid.remove(port);
+            replaceId = replaceId || port.id() == id;
+            generation -= port.power().generation();
+            demand -= port.power().demand();
+            // 证明针对前一个端口已经解绑后的图。不能让同批删除的两个桥互相充当永久替代路径。
+            if (connected && !port.canRemove()) {
+                connected = false;
+            }
+            port.unlink();
+            port.assign(PowerGrid.DETACHED, this.notifications);
+        }
+        if (grid.members.isEmpty()) {
+            return;
+        }
+        if (!connected) {
+            this.rebuild(grid.members);
+            return;
+        }
+        if (replaceId) {
+            id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
+        }
+        grid.publish(new GridState(id, grid.members.size(), generation, demand), this.notifications);
     }
 
     private void rebuild(Set<PowerPort> remaining) {
