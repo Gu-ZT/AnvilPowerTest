@@ -1,10 +1,13 @@
 {
   "block.anvilpowertest.generator": "Rotating Generator",
   "block.anvilpowertest.relay": "Spherical Relay",
+  "block.anvilpowertest.link_relay": "Link Relay",
   "block.anvilpowertest.lamp": "Load Lamp",
   "item.anvilpowertest.drone_launcher": "Power Drone Launcher",
   "entity.anvilpowertest.drone": "Power Drone",
   "message.anvilpowertest.grid": "Grid #%1$s · %2$s nodes  |  Supply %3$s  Demand %4$s  Balance %5$s",
   "item.anvilpowertest.relay_drone_launcher": "Mobile Relay Launcher",
-  "entity.anvilpowertest.relay_drone": "Mobile Relay"
+  "entity.anvilpowertest.relay_drone": "Mobile Relay",
+  "item.anvilpowertest.link_relay_drone_launcher": "Mobile Link Relay Launcher",
+  "entity.anvilpowertest.link_relay_drone": "Mobile Link Relay"
 }

@@ -1,5 +1,6 @@
 package dev.anvilcraft.power.client;
 
+import dev.anvilcraft.power.LineSegment;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
@@ -8,74 +9,84 @@ import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
-/** 世界坐标下的凸多边形和显式线段。球面片、经纬线和裁剪平面使用同一套顶点。 */
-record RangeMesh(List<List<Vec3>> faces, List<Edge> edges) {
+/// 凸多边形和显式线段。球面片、经纬线和裁剪平面使用同一套顶点。
+record RangeMesh(List<List<Vec3>> faces, List<LineSegment> edges) {
     static final RangeMesh BOX = box();
     static final RangeMesh SPHERE = sphere(32, 16);
-
-    record Edge(Vec3 start, Vec3 end) {
-        Vec3 direction() {
-            Vec3 delta = end.subtract(start);
-            return delta.scale(1 / delta.length());
-        }
-    }
 
     static RangeMesh of(PowerRange range) {
         return switch (range) {
             case OrientedBox box -> {
                 Vec3 size = box.halfSize();
                 Quaterniond rotation = box.rotation();
-                yield BOX.transform(p -> {
-                    var v = rotation.transform(new Vector3d(p.x * size.x, p.y * size.y, p.z * size.z));
-                    return box.center().add(v.x, v.y, v.z);
+                yield BOX.transform(point -> {
+                    Vector3d local = new Vector3d(point.x * size.x, point.y * size.y, point.z * size.z);
+                    Vector3d rotated = rotation.transform(local);
+                    return box.center().add(rotated.x, rotated.y, rotated.z);
                 });
             }
-            case Sphere sphere -> SPHERE.transform(p -> sphere.center().add(p.scale(sphere.radius())));
+            case Sphere sphere -> SPHERE.transform(point -> sphere.center().add(point.scale(sphere.radius())));
         };
     }
 
     private RangeMesh transform(UnaryOperator<Vec3> transform) {
         // 相邻面共享顶点，避免每一帧重复旋转同一顶点。
-        var vertices = new java.util.IdentityHashMap<Vec3, Vec3>();
-        UnaryOperator<Vec3> map = v -> vertices.computeIfAbsent(v, transform);
-        List<List<Vec3>> polygons = new ArrayList<>(faces.size());
-        for (var face : faces) {
+        var vertices = new IdentityHashMap<Vec3, Vec3>();
+        UnaryOperator<Vec3> map = point -> vertices.computeIfAbsent(point, transform);
+        List<List<Vec3>> polygons = new ArrayList<>(this.faces.size());
+        for (List<Vec3> face : this.faces) {
             List<Vec3> points = new ArrayList<>(face.size());
-            for (Vec3 vertex : face) points.add(map.apply(vertex));
+            for (Vec3 vertex : face) {
+                points.add(map.apply(vertex));
+            }
             polygons.add(points);
         }
-        List<Edge> lines = new ArrayList<>(edges.size());
-        for (Edge edge : edges) lines.add(new Edge(map.apply(edge.start), map.apply(edge.end)));
+        List<LineSegment> lines = new ArrayList<>(this.edges.size());
+        for (LineSegment edge : this.edges) {
+            lines.add(new LineSegment(map.apply(edge.start()), map.apply(edge.end())));
+        }
         return new RangeMesh(polygons, lines);
     }
 
     private static RangeMesh box() {
-        List<List<Vec3>> faces = new ArrayList<>();
-        List<Edge> edges = new ArrayList<>();
-        Vec3[] corners = new Vec3[8];
-        for (int i = 0; i < corners.length; i++) {
-            corners[i] = new Vec3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1);
-        }
-        for (int axis = 0; axis < 3; axis++) {
-            int a = 1 << axis;
-            int b = 1 << ((axis + 1) % 3);
-            int c = 1 << ((axis + 2) % 3);
-            for (int base : new int[]{0, a}) {
-                faces.add(List.of(corners[base], corners[base | b], corners[base | b | c], corners[base | c]));
-            }
-            for (int base : new int[]{0, b, c, b | c}) {
-                edges.add(new Edge(corners[base], corners[base | a]));
-            }
-        }
+        Vec3 lowerNorthWest = new Vec3(-1, -1, -1);
+        Vec3 lowerNorthEast = new Vec3(1, -1, -1);
+        Vec3 upperNorthWest = new Vec3(-1, 1, -1);
+        Vec3 upperNorthEast = new Vec3(1, 1, -1);
+        Vec3 lowerSouthWest = new Vec3(-1, -1, 1);
+        Vec3 lowerSouthEast = new Vec3(1, -1, 1);
+        Vec3 upperSouthWest = new Vec3(-1, 1, 1);
+        Vec3 upperSouthEast = new Vec3(1, 1, 1);
+        List<List<Vec3>> faces = List.of(
+            List.of(lowerNorthWest, upperNorthWest, upperSouthWest, lowerSouthWest),
+            List.of(lowerNorthEast, upperNorthEast, upperSouthEast, lowerSouthEast),
+            List.of(lowerNorthWest, lowerSouthWest, lowerSouthEast, lowerNorthEast),
+            List.of(upperNorthWest, upperSouthWest, upperSouthEast, upperNorthEast),
+            List.of(lowerNorthWest, lowerNorthEast, upperNorthEast, upperNorthWest),
+            List.of(lowerSouthWest, lowerSouthEast, upperSouthEast, upperSouthWest)
+        );
+        List<LineSegment> edges = List.of(
+            new LineSegment(lowerNorthWest, lowerNorthEast),
+            new LineSegment(upperNorthWest, upperNorthEast),
+            new LineSegment(lowerSouthWest, lowerSouthEast),
+            new LineSegment(upperSouthWest, upperSouthEast),
+            new LineSegment(lowerNorthWest, upperNorthWest),
+            new LineSegment(lowerSouthWest, upperSouthWest),
+            new LineSegment(lowerNorthEast, upperNorthEast),
+            new LineSegment(lowerSouthEast, upperSouthEast),
+            new LineSegment(lowerNorthWest, lowerSouthWest),
+            new LineSegment(lowerNorthEast, lowerSouthEast),
+            new LineSegment(upperNorthWest, upperSouthWest),
+            new LineSegment(upperNorthEast, upperSouthEast)
+        );
         return new RangeMesh(faces, edges);
     }
 
     private static RangeMesh sphere(int slices, int stacks) {
-        List<List<Vec3>> faces = new ArrayList<>();
-        List<Edge> edges = new ArrayList<>();
         Vec3[][] rings = new Vec3[stacks + 1][slices];
         for (int i = 0; i <= stacks; i++) {
             double latitude = Math.PI * i / stacks;
@@ -85,13 +96,29 @@ record RangeMesh(List<List<Vec3>> faces, List<Edge> edges) {
                 rings[i][j] = new Vec3(radius * Math.cos(longitude), Math.cos(latitude), radius * Math.sin(longitude));
             }
         }
+        List<List<Vec3>> faces = new ArrayList<>();
+        List<LineSegment> edges = new ArrayList<>();
         for (int i = 0; i < stacks; i++) {
             for (int j = 0; j < slices; j++) {
                 int next = (j + 1) % slices;
-                Vec3 a = rings[i][j], b = rings[i][next], c = rings[i + 1][next], d = rings[i + 1][j];
-                faces.add(i == 0 ? List.of(a, c, d) : i == stacks - 1 ? List.of(a, b, c) : List.of(a, b, c, d));
-                if (i > 0 && i % (stacks / 4) == 0) edges.add(new Edge(a, b));
-                if (j % (slices / 8) == 0) edges.add(new Edge(a, d));
+                Vec3 a = rings[i][j];
+                Vec3 b = rings[i][next];
+                Vec3 c = rings[i + 1][next];
+                Vec3 d = rings[i + 1][j];
+                // 两极的同一纬圈顶点重合，不能绘制退化四边形。
+                if (i == 0) {
+                    faces.add(List.of(a, c, d));
+                } else if (i == stacks - 1) {
+                    faces.add(List.of(a, b, c));
+                } else {
+                    faces.add(List.of(a, b, c, d));
+                }
+                if (i > 0 && i % (stacks / 4) == 0) {
+                    edges.add(new LineSegment(a, b));
+                }
+                if (j % (slices / 8) == 0) {
+                    edges.add(new LineSegment(a, d));
+                }
             }
         }
         return new RangeMesh(faces, edges);

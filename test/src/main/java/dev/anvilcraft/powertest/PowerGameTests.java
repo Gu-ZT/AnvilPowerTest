@@ -1,6 +1,7 @@
 package dev.anvilcraft.powertest;
 
 import dev.anvilcraft.lib.v2.registrum.Registrum;
+import dev.anvilcraft.power.DelaunayTriangulator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.FunctionGameTestInstance;
@@ -14,20 +15,22 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** 在真实服务端世界中验证方块加载、同刻通知和实体生命周期。 */
+/// 在真实服务端世界中验证方块加载、同刻通知和实体生命周期。
 public final class PowerGameTests {
-    static void register(Registrum reg, IEventBus bus) {
+    static void register(Registrum registrum, IEventBus bus) {
         Map<String, Consumer<GameTestHelper>> cases = Map.of(
             "rotate_and_switch", PowerGameTests::rotateAndSwitch,
             "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
             "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
             "drone_crosses_boundary", PowerGameTests::droneCrossesBoundary,
-            "mobile_relay", PowerGameTests::mobileRelay
+            "mobile_relay", PowerGameTests::mobileRelay,
+            "link_relays", PowerGameTests::linkRelays
         );
-        cases.forEach((name, test) -> reg.simple(name, Registries.TEST_FUNCTION, () -> test));
+        cases.forEach((name, test) -> registrum.simple(name, Registries.TEST_FUNCTION, () -> test));
         bus.addListener((RegisterGameTestsEvent event) -> {
             var environment = event.registerEnvironment(AnvilPowerTest.id("power"));
             var data = new TestData<>(environment, AnvilPowerTest.id("empty"), 120, 0, true);
@@ -96,7 +99,7 @@ public final class PowerGameTests {
             generator.adjustGenerator(false);
             test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
             var registries = test.getLevel().registryAccess();
-            var tag = generator.saveWithoutMetadata(registries);
+            final var tag = generator.saveWithoutMetadata(registries);
             test.destroyBlock(source);
             test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
             test.setBlock(source, AnvilPowerTest.GENERATOR.get());
@@ -160,6 +163,35 @@ public final class PowerGameTests {
                 test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
                 test.succeed();
             });
+        });
+    }
+
+    public static void linkRelays(GameTestHelper test) {
+        BlockPos fixed = new BlockPos(2, 2, 5);
+        BlockPos bridge = fixed.east(4);
+        test.setBlock(fixed, AnvilPowerTest.LINK_RELAY.get());
+        test.setBlock(bridge, AnvilPowerTest.RELAY.get());
+        var drone = test.spawn(AnvilPowerTest.LINK_RELAY_DRONE.get(), fixed.east(7));
+        var initial = drone.position();
+        test.runAfterDelay(3, () -> {
+            var relay = test.getBlockEntity(fixed, DeviceBlockEntity.class);
+            var plain = test.getBlockEntity(bridge, DeviceBlockEntity.class);
+            test.assertTrue(relay.isLinkRelay() && drone.isLinkRelay() && !plain.isLinkRelay(), "连线与普通中继类型混淆");
+            test.assertTrue(drone.getX() > initial.x, "移动连线中继没有运动");
+            test.assertTrue(relay.grid().size() == 3 && relay.grid().generation() == 0 && relay.grid().demand() == 0,
+                "连线中继只能桥接，不能发电或用电");
+            var range = relay.displayRange(1);
+            test.assertTrue(relay.view().gridId() == drone.view().gridId(), "普通中继应能桥接两个连线中继");
+            test.assertTrue(DelaunayTriangulator.triangulate(List.of(range, drone.displayRange(1))).isEmpty(),
+                "同网但范围不重叠的两个中继不应连线");
+            Vec3 base = range.center().add(0, -drone.getBbHeight() / 2, 0);
+            drone.setPos(base.add(5, 0, 0));
+            test.assertTrue(DelaunayTriangulator.triangulate(List.of(range, drone.displayRange(1))).size() == 1,
+                "移动连线中继进入重叠区后应出现一条线");
+            drone.setPos(base.add(10, 0, 0));
+            test.assertTrue(relay.view().gridId() != drone.view().gridId() && relay.grid().size() == 2, "移动中继离开后应拆网");
+            drone.discard();
+            test.succeed();
         });
     }
 }

@@ -1,0 +1,70 @@
+package dev.anvilcraft.powertest.client;
+
+import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.client.PowerRangeFrame;
+import dev.anvilcraft.power.client.PowerRangeRenderer;
+import dev.anvilcraft.powertest.AnvilPowerTest;
+import dev.anvilcraft.powertest.GridView;
+import dev.anvilcraft.powertest.RangeSource;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.context.ContextKey;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
+import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/// 将当前世界的范围源按电网分组，在提取和提交事件之间传递独立的帧快照。
+@EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
+public final class PowerRangeRenderEvents {
+    private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
+    private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
+        Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
+
+    private PowerRangeRenderEvents() {}
+
+    @SubscribeEvent
+    public static void extract(ExtractLevelRenderStateEvent event) {
+        var level = event.getLevel();
+        float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
+        Map<Long, List<PowerRange>> relays = new LinkedHashMap<>();
+        Set<Long> deficits = new HashSet<>();
+        for (RangeSource source : level.getData(AnvilPowerTest.SOURCES)) {
+            GridView view = source.view();
+            long gridId = view.gridId();
+            if (gridId == 0) {
+                continue;
+            }
+            PowerRange range = source.displayRange(partialTick);
+            // 先按电网收齐连线点，再做外壳视锥剔除，避免转动镜头时对角线跳变。
+            if (source.isLinkRelay()) {
+                relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
+            }
+            if (event.getFrustum().isVisible(range.bounds())) {
+                groups.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
+                if (view.deficit()) {
+                    deficits.add(gridId);
+                }
+            }
+        }
+        PowerRangeFrame frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
+        event.getRenderState().setRenderData(RANGES, frame);
+    }
+
+    @SubscribeEvent
+    public static void submit(SubmitCustomGeometryEvent event) {
+        var state = event.getLevelRenderState();
+        PowerRangeFrame frame = state.getRenderData(RANGES);
+        if (frame != null) {
+            frame.submit(event.getPoseStack(), event.getSubmitNodeCollector(), state.cameraRenderState.pos);
+        }
+    }
+}

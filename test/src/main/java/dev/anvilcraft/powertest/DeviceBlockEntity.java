@@ -3,7 +3,7 @@ package dev.anvilcraft.powertest;
 import dev.anvilcraft.power.GridState;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.Power;
-import dev.anvilcraft.power.PowerNetwork;
+import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.core.BlockPos;
@@ -20,9 +20,9 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.jspecify.annotations.Nullable;
 
-/** 方块坐标只在宿主内部使用。功率、拓扑和设备状态只由服务端判定。 */
+/// 方块坐标只在宿主内部使用。功率、拓扑和设备状态只由服务端判定。
 public final class DeviceBlockEntity extends BlockEntity implements RangeSource {
-    private @Nullable PowerNetwork.Port port;
+    private @Nullable PowerPort port;
     private int orientation;
     private boolean disabled;
     private PowerRange range;
@@ -30,13 +30,13 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
 
     DeviceBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
-        range = createRange();
+        this.range = this.createRange();
     }
 
     private PowerRange createRange() {
-        Vec3 center = Vec3.atCenterOf(worldPosition);
-        if (getBlockState().is(AnvilPowerTest.GENERATOR)) {
-            Quaterniond rotation = switch (orientation) {
+        Vec3 center = Vec3.atCenterOf(this.worldPosition);
+        if (this.getBlockState().is(AnvilPowerTest.GENERATOR)) {
+            Quaterniond rotation = switch (this.orientation) {
                 case 1 -> new Quaterniond().rotationY(Math.PI / 4);
                 case 2 -> new Quaterniond().rotationY(Math.PI / 2);
                 case 3 -> new Quaterniond().rotationY(-Math.PI / 4).rotateZ(Math.PI / 6);
@@ -44,31 +44,36 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
             };
             return new OrientedBox(center, new Vec3(4.5, 1.5, 1.5), rotation);
         }
-        if (getBlockState().is(AnvilPowerTest.RELAY)) {
+        if (this.getBlockState().is(AnvilPowerTest.RELAY) || this.isLinkRelay()) {
             return new Sphere(center, 3);
         }
         return OrientedBox.cube(center, 0.5);
     }
 
     @Override
+    public boolean isLinkRelay() {
+        return this.getBlockState().is(AnvilPowerTest.LINK_RELAY);
+    }
+
+    @Override
     public PowerRange displayRange(float partialTick) {
-        int current = view().orientation();
-        if (orientation != current) {
-            orientation = current;
-            range = createRange();
+        int current = this.view().orientation();
+        if (this.orientation != current) {
+            this.orientation = current;
+            this.range = this.createRange();
         }
-        return range;
+        return this.range;
     }
 
     GridState grid() {
-        return port == null ? GridState.DISCONNECTED : port.state();
+        return this.port == null ? GridState.DISCONNECTED : this.port.state();
     }
 
     private Power power() {
-        if (getBlockState().is(AnvilPowerTest.LAMP)) {
+        if (this.getBlockState().is(AnvilPowerTest.LAMP)) {
             return new Power(0, 6);
         }
-        if (getBlockState().is(AnvilPowerTest.GENERATOR) && !disabled) {
+        if (this.getBlockState().is(AnvilPowerTest.GENERATOR) && !this.disabled) {
             return new Power(8, 0);
         }
         return Power.IDLE;
@@ -77,91 +82,91 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     @Override
     public void onLoad() {
         super.onLoad();
-        if (level instanceof ServerLevel server && port == null) {
-            port = server.getData(AnvilPowerTest.NETWORK).connect(range, power(), this::onGridChanged);
-        } else if (level != null && level.isClientSide() && !getBlockState().is(AnvilPowerTest.LAMP)) {
-            level.getData(AnvilPowerTest.SOURCES).add(this);
+        if (this.level instanceof ServerLevel server && this.port == null) {
+            this.port = server.getData(AnvilPowerTest.NETWORK).connect(this.range, this.power(), this::onGridChanged);
+        } else if (this.level != null && this.level.isClientSide() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
+            this.level.getData(AnvilPowerTest.SOURCES).add(this);
         }
     }
 
-    private void onGridChanged(PowerNetwork.Port source, GridState before, GridState after) {
-        if (after.size() == 0 || isRemoved() || !(level instanceof ServerLevel server) || !server.isLoaded(worldPosition)) {
+    private void onGridChanged(PowerPort source, GridState before, GridState after) {
+        if (after.size() == 0 || this.isRemoved() || !(this.level instanceof ServerLevel server) || !server.isLoaded(this.worldPosition)) {
             return;
         }
-        BlockState state = getBlockState();
-        boolean lit = !disabled && after.generation() > 0 && after.working();
+        BlockState state = this.getBlockState();
+        boolean lit = !this.disabled && after.generation() > 0 && after.working();
         if (state.getValue(BlockStateProperties.LIT) != lit) {
-            server.setBlock(worldPosition, state.setValue(BlockStateProperties.LIT, lit), Block.UPDATE_CLIENTS);
+            server.setBlock(this.worldPosition, state.setValue(BlockStateProperties.LIT, lit), Block.UPDATE_CLIENTS);
         }
         if (!state.is(AnvilPowerTest.LAMP)) {
-            publish(after, lit, orientation);
+            this.publish(after, lit, this.orientation);
         }
     }
 
     void adjustGenerator(boolean togglePower) {
-        if (!(level instanceof ServerLevel)) {
+        if (!(this.level instanceof ServerLevel)) {
             return;
         }
         if (togglePower) {
-            disabled = !disabled;
+            this.disabled = !this.disabled;
         } else {
-            orientation = (orientation + 1) % 4;
-            range = createRange();
+            this.orientation = (this.orientation + 1) % 4;
+            this.range = this.createRange();
         }
-        if (port != null) {
-            port.update(range, power());
+        if (this.port != null) {
+            this.port.update(this.range, this.power());
             // 旋转可能不改变拓扑或总功率，这时没有新的电网事件。
-            publish(grid(), getBlockState().getValue(BlockStateProperties.LIT), orientation);
+            this.publish(this.grid(), this.getBlockState().getValue(BlockStateProperties.LIT), this.orientation);
         }
-        setChanged();
+        this.setChanged();
     }
 
     void tickLamp(ServerLevel server) {
-        if (grid().working() && ++workTicks >= 20) {
-            workTicks = 0;
-            Vec3 center = range.center();
+        if (this.grid().working() && ++this.workTicks >= 20) {
+            this.workTicks = 0;
+            Vec3 center = this.range.center();
             server.sendParticles(ParticleTypes.ELECTRIC_SPARK, center.x, center.y + 0.65, center.z, 4, 0.2, 0.05, 0.2, 0.02);
         }
     }
 
     private void detach() {
-        if (port != null) {
-            port.close();
-            port = null;
+        if (this.port != null) {
+            this.port.close();
+            this.port = null;
         }
-        if (level != null && level.isClientSide()) {
-            level.getData(AnvilPowerTest.SOURCES).remove(this);
+        if (this.level != null && this.level.isClientSide()) {
+            this.level.getData(AnvilPowerTest.SOURCES).remove(this);
         }
     }
 
     @Override
     public void onChunkUnloaded() {
-        detach();
+        this.detach();
         super.onChunkUnloaded();
     }
 
     @Override
     public void setRemoved() {
         super.setRemoved();
-        detach();
+        this.detach();
     }
 
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
-        output.putInt("Orientation", orientation);
-        output.putBoolean("Disabled", disabled);
+        output.putInt("Orientation", this.orientation);
+        output.putBoolean("Disabled", this.disabled);
     }
 
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        orientation = Math.floorMod(input.getIntOr("Orientation", 0), 4);
-        disabled = input.getBooleanOr("Disabled", false);
-        range = createRange();
-        if (port != null) {
-            port.update(range, power());
-            publish(grid(), getBlockState().getValue(BlockStateProperties.LIT), orientation);
+        this.orientation = Math.floorMod(input.getIntOr("Orientation", 0), 4);
+        this.disabled = input.getBooleanOr("Disabled", false);
+        this.range = this.createRange();
+        if (this.port != null) {
+            this.port.update(this.range, this.power());
+            this.publish(this.grid(), this.getBlockState().getValue(BlockStateProperties.LIT), this.orientation);
         }
     }
 }

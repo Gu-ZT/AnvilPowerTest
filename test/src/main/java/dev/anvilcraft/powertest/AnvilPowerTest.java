@@ -6,7 +6,7 @@ import dev.anvilcraft.lib.v2.registrum.util.entry.BlockEntry;
 import dev.anvilcraft.lib.v2.registrum.util.entry.EntityEntry;
 import dev.anvilcraft.lib.v2.registrum.util.entry.data.AttachmentEntry;
 import dev.anvilcraft.power.PowerNetwork;
-import dev.anvilcraft.powertest.client.TestRenderers;
+import dev.anvilcraft.powertest.client.PowerDroneRenderer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -19,26 +19,29 @@ import java.util.Set;
 @Mod(AnvilPowerTest.ID)
 public final class AnvilPowerTest {
     public static final String ID = "anvilpowertest";
-    private static final Registrum REG = Registrum.create(ID).defaultCreativeTab(CreativeModeTabs.REDSTONE_BLOCKS);
+    private static final Registrum REGISTRUM = Registrum.create(ID).defaultCreativeTab(CreativeModeTabs.REDSTONE_BLOCKS);
     public static final BlockEntry<DeviceBlock> GENERATOR = device("generator");
     public static final BlockEntry<DeviceBlock> RELAY = device("relay");
+    public static final BlockEntry<DeviceBlock> LINK_RELAY = device("link_relay");
     public static final BlockEntry<DeviceBlock> LAMP = device("lamp");
-    static final BlockEntityEntry<DeviceBlockEntity> DEVICE = REG.blockEntity("device", DeviceBlockEntity::new)
-        .validBlocks(GENERATOR, RELAY, LAMP).register();
+    static final BlockEntityEntry<DeviceBlockEntity> DEVICE = REGISTRUM.blockEntity("device", DeviceBlockEntity::new)
+        .validBlocks(GENERATOR, RELAY, LINK_RELAY, LAMP).register();
     static final EntityEntry<PowerDrone> DRONE = drone("drone");
     static final EntityEntry<PowerDrone> RELAY_DRONE = drone("relay_drone");
+    static final EntityEntry<PowerDrone> LINK_RELAY_DRONE = drone("link_relay_drone");
 
     // 三种附件都不写入存档：服务端拓扑、跟踪者收到的显示数据、当前客户端世界内的范围源。
-    static final AttachmentEntry<PowerNetwork> NETWORK = REG.attachment("network", PowerNetwork::new).register();
-    static final AttachmentEntry<RangeSource.View> VIEW = REG.attachment("grid_view", () -> RangeSource.View.EMPTY)
-        .sync(RangeSource.View.STREAM_CODEC).register();
-    public static final AttachmentEntry<Set<RangeSource>> SOURCES = REG.<Set<RangeSource>>attachment(
+    static final AttachmentEntry<PowerNetwork> NETWORK = REGISTRUM.attachment("network", PowerNetwork::new).register();
+    static final AttachmentEntry<GridView> GRID_VIEW = REGISTRUM.attachment("grid_view", () -> GridView.EMPTY)
+        .sync(GridView.STREAM_CODEC).register();
+    public static final AttachmentEntry<Set<RangeSource>> SOURCES = REGISTRUM.<Set<RangeSource>>attachment(
         "range_sources", () -> new LinkedHashSet<>()).register();
 
     public AnvilPowerTest(IEventBus bus) {
-        REG.item("drone_launcher", props -> new DroneLauncher(props, DRONE)).register();
-        REG.item("relay_drone_launcher", props -> new DroneLauncher(props, RELAY_DRONE)).register();
-        PowerGameTests.register(REG, bus);
+        REGISTRUM.item("drone_launcher", props -> new DroneLauncher(props, DRONE)).register();
+        REGISTRUM.item("relay_drone_launcher", props -> new DroneLauncher(props, RELAY_DRONE)).register();
+        REGISTRUM.item("link_relay_drone_launcher", props -> new DroneLauncher(props, LINK_RELAY_DRONE)).register();
+        PowerGameTests.register(REGISTRUM, bus);
     }
 
     static Identifier id(String path) {
@@ -46,12 +49,12 @@ public final class AnvilPowerTest {
     }
 
     private static BlockEntry<DeviceBlock> device(String name) {
-        return REG.block(name, DeviceBlock::new).simpleItem().register();
+        return REGISTRUM.block(name, DeviceBlock::new).simpleItem().register();
     }
 
     private static EntityEntry<PowerDrone> drone(String name) {
-        return REG.entity(name, PowerDrone::new, MobCategory.MISC)
+        return REGISTRUM.entity(name, PowerDrone::new, MobCategory.MISC)
             .properties(builder -> builder.sized(0.6f, 0.6f).clientTrackingRange(8).updateInterval(1).noLootTable())
-            .renderer(() -> TestRenderers.DroneRenderer::new).register();
+            .renderer(() -> PowerDroneRenderer::new).register();
     }
 }

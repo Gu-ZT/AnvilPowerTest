@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "lit=false": { "model": "anvilpowertest:block/link_relay" },
+    "lit=true": { "model": "anvilpowertest:block/link_relay_on" }
+  }
+}

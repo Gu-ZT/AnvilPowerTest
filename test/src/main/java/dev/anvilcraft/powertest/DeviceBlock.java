@@ -16,11 +16,11 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jspecify.annotations.Nullable;
 
-/** 测试设备共用实体与交互，只有负载灯需要按游戏刻工作。 */
+/// 测试设备共用实体与交互，只有负载灯需要按游戏刻工作。
 public final class DeviceBlock extends Block implements EntityBlock {
     DeviceBlock(Properties properties) {
         super(properties.strength(0.5f).lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 12 : 0));
-        registerDefaultState(defaultBlockState().setValue(BlockStateProperties.LIT, false));
+        this.registerDefaultState(this.defaultBlockState().setValue(BlockStateProperties.LIT, false));
     }
 
     @Override

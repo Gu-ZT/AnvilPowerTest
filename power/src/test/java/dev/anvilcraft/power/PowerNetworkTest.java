@@ -13,72 +13,74 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PowerNetworkTest {
     private final PowerNetwork network = new PowerNetwork();
     private final List<GridState> events = new ArrayList<>();
-    private final PowerNetwork.Listener record = (port, before, after) -> events.add(after);
+    private final PowerNetworkListener listener = (port, before, after) -> this.events.add(after);
 
-    private PowerNetwork.Port connect(double x, Power power) {
-        return network.connect(new Sphere(new Vec3(x, 0, 0), 1), power, record);
+    private PowerPort connect(double x, Power power) {
+        return this.network.connect(new Sphere(new Vec3(x, 0, 0), 1), power, this.listener);
     }
 
     @Test
     void mobileBridgeMergesAndSplitsInTheSameCall() {
-        var source = connect(-1.9, new Power(10, 0));
-        var load = connect(1.9, new Power(0, 9));
-        var bridge = connect(-17, Power.IDLE);
-        long id = bridge.id();
+        final PowerPort source = this.connect(-1.9, new Power(10, 0));
+        var load = this.connect(1.9, new Power(0, 9));
+        var bridge = this.connect(-17, Power.IDLE);
+        final long id = bridge.id();
         assertFalse(load.state().working());
         bridge.moveTo(new Vec3(-0.05, 0, 0));
         assertTrue(load.state().working());
         assertEquals(source.state(), load.state());
         assertEquals(3, load.state().size());
-        events.clear();
+        this.events.clear();
         bridge.moveTo(new Vec3(0.05, 0, 0));
-        assertTrue(events.isEmpty());
+        assertTrue(this.events.isEmpty());
         bridge.moveTo(new Vec3(32.5, 0, 0));
         assertEquals(id, bridge.id());
         assertNotEquals(source.state().id(), load.state().id());
         assertFalse(load.state().working());
-        assertTrue(network.at(Vec3.ZERO).isEmpty());
-        assertEquals(Set.of(bridge.state()), network.at(bridge.position()));
+        assertTrue(this.network.at(Vec3.ZERO).isEmpty());
+        assertEquals(Set.of(bridge.state()), this.network.at(bridge.position()));
         bridge.close();
         bridge.close();
-        assertTrue(network.at(bridge.position()).isEmpty());
-        assertEquals(GridState.DISCONNECTED, events.getLast());
+        assertTrue(this.network.at(bridge.position()).isEmpty());
+        assertEquals(GridState.DISCONNECTED, this.events.getLast());
         assertThrows(IllegalStateException.class, () -> bridge.moveTo(Vec3.ZERO));
     }
 
     @Test
     void samePositionDoesNotConflatePortsOrOverflowTotals() {
         Power generator = new Power(Integer.MAX_VALUE, 0);
-        var one = connect(0, generator);
-        var two = connect(0, generator);
+        var one = this.connect(0, generator);
+        var two = this.connect(0, generator);
         assertEquals(2L * Integer.MAX_VALUE, one.state().generation());
         assertNotEquals(one.id(), two.id());
-        events.clear();
+        this.events.clear();
         one.setPower(generator);
-        assertTrue(events.isEmpty());
+        assertTrue(this.events.isEmpty());
         one.close();
         assertEquals(generator.generation(), two.state().generation());
-        assertEquals(Set.of(two.state()), network.at(Vec3.ZERO));
+        assertEquals(Set.of(two.state()), this.network.at(Vec3.ZERO));
     }
 
     @Test
     void rotationAndPowerArePublishedAtomically() {
         Vec3 size = new Vec3(4, 0.5, 0.5);
-        var gen = network.connect(new OrientedBox(Vec3.ZERO, size, new Quaterniond()), new Power(1, 0), record);
-        var lamp = connect(0, new Power(0, 6));
+        OrientedBox range = new OrientedBox(Vec3.ZERO, size, new Quaterniond());
+        final PowerPort generator = this.network.connect(range, new Power(1, 0), this.listener);
+        var lamp = this.connect(0, new Power(0, 6));
         lamp.moveTo(new Vec3(0, 0, 3));
         assertFalse(lamp.state().working());
-        events.clear();
-        gen.update(new OrientedBox(Vec3.ZERO, size, new Quaterniond().rotationY(Math.PI / 2)), new Power(6, 0));
+        this.events.clear();
+        generator.update(new OrientedBox(Vec3.ZERO, size, new Quaterniond().rotationY(Math.PI / 2)), new Power(6, 0));
         assertTrue(lamp.state().working());
-        assertEquals(List.of(lamp.state(), lamp.state()), events);
-        gen.setPower(new Power(5, 0));
+        assertEquals(List.of(lamp.state(), lamp.state()), this.events);
+        generator.setPower(new Power(5, 0));
         assertFalse(lamp.state().working());
         assertEquals(-1, lamp.state().balance());
         lamp.setPower(new Power(0, 5));
@@ -87,9 +89,9 @@ class PowerNetworkTest {
 
     @Test
     void callbacksAreDeliveredAfterSettlementInFifoOrder() {
-        var source = connect(0, new Power(2, 0));
+        var source = this.connect(0, new Power(2, 0));
         List<GridState> observed = new ArrayList<>();
-        var load = network.connect(new Sphere(Vec3.ZERO, 1), new Power(0, 4), (port, before, after) -> {
+        var load = this.network.connect(new Sphere(Vec3.ZERO, 1), new Power(0, 4), (port, before, after) -> {
             observed.add(after);
             assertEquals(after, source.state());
             if (!after.working()) {
@@ -102,36 +104,59 @@ class PowerNetworkTest {
     }
 
     @Test
+    void closingFromFirstCallbackNotifiesTheSamePortOnlyOnce() {
+        List<PowerPort> notified = new ArrayList<>();
+        Sphere range = new Sphere(Vec3.ZERO, 1);
+        PowerPort connected = this.network.connect(range, Power.IDLE, (port, before, after) -> {
+            notified.add(port);
+            assertEquals(after, port.state());
+            if (before == GridState.DISCONNECTED) {
+                assertEquals(1, after.size());
+                port.close();
+                assertEquals(1, notified.size());
+            } else {
+                assertEquals(1, before.size());
+                assertSame(GridState.DISCONNECTED, after);
+            }
+        });
+        connected.close();
+        assertEquals(List.of(connected, connected), notified);
+        assertTrue(this.network.at(range.center()).isEmpty());
+        assertThrows(IllegalStateException.class, () -> connected.setPower(Power.IDLE));
+    }
+
+    @Test
     void wideRangeAndAlternativePathSurviveRemoval() {
-        var source = connect(-35, new Power(1, 0));
-        var lamp = connect(35, new Power(0, 1));
-        var wide = network.connect(new Sphere(Vec3.ZERO, 5000), Power.IDLE, record);
-        var backup = network.connect(new Sphere(Vec3.ZERO, 36), Power.IDLE, record);
+        var source = this.connect(-35, new Power(1, 0));
+        var lamp = this.connect(35, new Power(0, 1));
+        var wide = this.network.connect(new Sphere(Vec3.ZERO, 5000), Power.IDLE, this.listener);
+        final PowerPort backup = this.network.connect(new Sphere(Vec3.ZERO, 36), Power.IDLE, this.listener);
         assertEquals(lamp.state(), source.state());
         wide.close();
         assertTrue(lamp.state().working());
         backup.close();
         assertFalse(lamp.state().working());
-        assertTrue(network.at(Vec3.ZERO).isEmpty());
+        assertTrue(this.network.at(Vec3.ZERO).isEmpty());
     }
 
     @Test
     void randomizedMovingSpheresMatchAnExhaustiveConnectivityOracle() {
         Random random = new Random(7941);
-        List<PowerNetwork.Port> ports = new ArrayList<>();
+        List<PowerPort> ports = new ArrayList<>();
         for (int i = 0; i < 32; i++) {
-            ports.add(connect(i * 3, new Power(i % 4, i % 5)));
+            ports.add(this.connect(i * 3, new Power(i % 4, i % 5)));
         }
         for (int step = 0; step < 250; step++) {
             var moved = ports.get(random.nextInt(ports.size()));
             moved.moveTo(new Vec3(random.nextDouble(-18, 18), 0, 0));
-            Set<PowerNetwork.Port> reachable = new HashSet<>(Set.of(moved));
+            Set<PowerPort> reachable = new HashSet<>(Set.of(moved));
             boolean expanded;
             do {
                 expanded = false;
                 for (var port : ports) {
-                    if (reachable.stream().anyMatch(other -> other.position().distanceTo(port.position()) < 2)) {
-                        expanded |= reachable.add(port);
+                    boolean touches = reachable.stream().anyMatch(other -> other.position().distanceTo(port.position()) < 2);
+                    if (touches && reachable.add(port)) {
+                        expanded = true;
                     }
                 }
             } while (expanded);

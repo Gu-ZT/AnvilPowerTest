@@ -1,5 +1,6 @@
 package dev.anvilcraft.power.client;
 
+import dev.anvilcraft.power.LineSegment;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.world.phys.Vec3;
@@ -11,9 +12,28 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RangeMeshTest {
+    @Test
+    void movingRelayReclipsOnlyItsOldAndNewNeighborhoods() {
+        var cache = new MeshUnion();
+        var left = OrientedBox.cube(Vec3.ZERO, 2);
+        var center = left.at(new Vec3(3, 0, 0));
+        var right = left.at(new Vec3(6, 0, 0));
+        var mobile = new Sphere(new Vec3(8, 0, 0), 2.5);
+        var first = cache.build(List.of(left, center, right, mobile));
+        var next = mobile.at(new Vec3(5.5, 0, 0));
+        var moved = cache.build(List.of(left, center, right, next));
+        assertSame(first.faces().getFirst(), moved.faces().getFirst());
+        assertSame(moved, cache.build(List.of(left, center, right, next)));
+        assertEquals(new MeshUnion().build(List.of(left, center, right, mobile)), first);
+        assertEquals(new MeshUnion().build(List.of(left, center, right, next)), moved);
+        assertEquals(new MeshUnion().build(List.of(left, right, next)), cache.build(List.of(left, right, next)));
+        assertEquals(new MeshUnion().build(List.of(right, left, center)), cache.build(List.of(right, left, center)));
+    }
+
     @Test
     void wireframeLiesOnTheSameSurfaceAsTheStripes() {
         for (RangeMesh mesh : new RangeMesh[]{RangeMesh.BOX, RangeMesh.SPHERE}) {
@@ -25,8 +45,11 @@ class RangeMeshTest {
             }
         }
         for (var face : RangeMesh.SPHERE.faces()) {
-            for (Vec3 vertex : face) assertEquals(1, vertex.length(), 1e-6);
+            for (Vec3 vertex : face) {
+                assertEquals(1, vertex.length(), 1e-6);
+            }
         }
+        assertEquals(Vec3.ZERO, new LineSegment(Vec3.ZERO, Vec3.ZERO).direction());
         assertEquals(12, RangeMesh.BOX.edges().size());
         assertEquals(6, RangeMesh.BOX.faces().size());
     }
@@ -35,12 +58,21 @@ class RangeMeshTest {
     void alignedBoxesLeaveNoInteriorFacesOrFlatJoinLines() {
         var a = OrientedBox.cube(Vec3.ZERO, 1);
         var b = a.at(new Vec3(1, 0, 0));
-        RangeMesh mesh = MeshUnion.build(List.of(a, b));
+        RangeMesh mesh = new MeshUnion().build(List.of(a, b));
         assertEquals(32, area(mesh), 1e-6);
         assertEquals(28, length(mesh), 1e-6);
         for (var edge : mesh.edges()) {
-            Vec3 p = edge.start().lerp(edge.end(), 0.5);
-            int boundaries = (p.x == -1 || p.x == 2 ? 1 : 0) + (Math.abs(p.y) == 1 ? 1 : 0) + (Math.abs(p.z) == 1 ? 1 : 0);
+            Vec3 midpoint = edge.start().lerp(edge.end(), 0.5);
+            int boundaries = 0;
+            if (midpoint.x == -1 || midpoint.x == 2) {
+                boundaries++;
+            }
+            if (Math.abs(midpoint.y) == 1) {
+                boundaries++;
+            }
+            if (Math.abs(midpoint.z) == 1) {
+                boundaries++;
+            }
             assertEquals(2, boundaries);
         }
     }
@@ -49,10 +81,10 @@ class RangeMeshTest {
     void nestedAndCoincidentSolidsAreDrawnOnlyOnce() {
         var box = OrientedBox.cube(Vec3.ZERO, 2);
         var ball = new Sphere(Vec3.ZERO, 1);
-        var mesh = MeshUnion.build(List.of(box, ball, box));
+        var mesh = new MeshUnion().build(List.of(box, ball, box));
         assertEquals(96, area(mesh), 1e-6);
         assertEquals(48, length(mesh), 1e-6);
-        var twin = MeshUnion.build(List.of(ball, ball));
+        var twin = new MeshUnion().build(List.of(ball, ball));
         assertEquals(area(RangeMesh.SPHERE), area(twin), 1e-6);
         assertEquals(length(RangeMesh.SPHERE), length(twin), 1e-6);
     }
@@ -61,7 +93,7 @@ class RangeMeshTest {
     void sphereCutIntoBoxMakesAClosedRimAndNoHiddenWires() {
         var box = OrientedBox.cube(Vec3.ZERO, 2);
         var sphere = new Sphere(new Vec3(2.4, 0, 0), 1);
-        for (var mesh : List.of(MeshUnion.build(List.of(box, sphere)), MeshUnion.build(List.of(sphere, box)))) {
+        for (var mesh : List.of(new MeshUnion().build(List.of(box, sphere)), new MeshUnion().build(List.of(sphere, box)))) {
             var rim = mesh.edges().stream().filter(e -> Math.abs(e.start().x - 2) < 1e-6
                 && Math.abs(e.end().x - 2) < 1e-6 && e.start().distanceTo(sphere.center()) < 1.01).toList();
             assertTrue(rim.size() >= 16);
@@ -82,7 +114,7 @@ class RangeMeshTest {
         var a = new Sphere(new Vec3(-1, 0, 0), 2);
         var b = new Sphere(new Vec3(1, 0, 0), 2);
         var c = OrientedBox.cube(new Vec3(0, 2, 0), 1);
-        var mesh = MeshUnion.build(List.of(a, b, c));
+        var mesh = new MeshUnion().build(List.of(a, b, c));
         assertTrue(mesh.edges().stream().anyMatch(e -> Math.abs(e.start().x) < 1e-6 && Math.abs(e.end().x) < 1e-6));
         for (var edge : mesh.edges()) {
             Vec3 mid = edge.start().lerp(edge.end(), 0.5);
@@ -95,15 +127,15 @@ class RangeMeshTest {
     void rotatedBoxesMakeNewCreasesNotTessellationDiagonals() {
         var a = OrientedBox.cube(Vec3.ZERO, 1);
         var b = new OrientedBox(Vec3.ZERO, a.halfSize(), new Quaterniond().rotationY(Math.PI / 4));
-        var mesh = MeshUnion.build(List.of(a, b));
+        var mesh = new MeshUnion().build(List.of(a, b));
         long creases = mesh.edges().stream().filter(e -> Math.abs(e.direction().y) > 0.999
             && Math.abs(Math.min(Math.abs(e.start().x), Math.abs(e.start().z)) - (Math.sqrt(2) - 1)) < 1e-6).count();
         assertEquals(8, creases);
         assertEquals(32 - 16 * (Math.sqrt(2) - 1) + 16 * (Math.sqrt(2) - 1) * (Math.sqrt(2) - 1), area(mesh), 1e-6);
     }
 
-    private static double length(RangeMesh.Edge e) {
-        return e.start().distanceTo(e.end());
+    private static double length(LineSegment edge) {
+        return edge.start().distanceTo(edge.end());
     }
 
     private static double length(RangeMesh mesh) {

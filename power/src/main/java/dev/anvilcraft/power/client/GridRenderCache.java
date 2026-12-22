@@ -1,0 +1,29 @@
+package dev.anvilcraft.power.client;
+
+import dev.anvilcraft.power.DelaunayTriangulator;
+import dev.anvilcraft.power.LineSegment;
+import dev.anvilcraft.power.PowerRange;
+
+import java.util.List;
+
+/// 同一电网的可见外壳和被跟踪的中继端点分别缓存，视锥变化不触发重新剖分。
+final class GridRenderCache {
+    private static final int DEFICIT_RGB = 0xFF2020;
+    private final MeshUnion union = new MeshUnion();
+    private final int rgb;
+    private List<PowerRange> lastRelays = List.of();
+    private List<LineSegment> links = List.of();
+
+    GridRenderCache(long gridId) {
+        this.rgb = PowerRangeRenderer.color(gridId);
+    }
+
+    GridRenderState extract(List<PowerRange> ranges, List<PowerRange> relays, boolean deficit) {
+        if (!this.lastRelays.equals(relays)) {
+            this.links = DelaunayTriangulator.triangulate(relays);
+            this.lastRelays = List.copyOf(relays);
+        }
+        int stripeRgb = deficit ? DEFICIT_RGB : this.rgb;
+        return new GridRenderState(this.union.build(ranges), this.links, this.rgb, stripeRgb);
+    }
+}

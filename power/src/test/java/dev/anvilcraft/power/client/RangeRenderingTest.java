@@ -8,11 +8,14 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
+import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,11 +33,11 @@ class RangeRenderingTest {
         var box = new OrientedBox(Vec3.ZERO, new Vec3(5, 1, 2), turn);
         var ball = new Sphere(Vec3.ZERO, 3);
         for (PowerRange range : new PowerRange[]{box, ball}) {
-            Sample first = draw(range, 0);
-            Sample next = draw(range, 10);
+            VertexSample first = this.draw(range, 0);
+            VertexSample next = this.draw(range, 10);
             assertEquals(first.position(), next.position());
-            assertEquals(0.25f, first.u() - next.u(), 1e-5);
-            assertEquals(first, draw(range, 40));
+            assertEquals(0.25f, first.stripeU() - next.stripeU(), 1e-5);
+            assertEquals(first, this.draw(range, 40));
             if (range == box) {
                 assertEquals(5, Math.abs(first.position().z), 1e-5);
                 assertEquals(2, Math.abs(first.position().x), 1e-5);
@@ -83,6 +86,48 @@ class RangeRenderingTest {
     }
 
     @Test
+    void relayLinesAreIndependentOfVisibleShellsAndTrackMotionAndGridSplits() {
+        var renderer = new PowerRangeRenderer();
+        var anchor = new Sphere(Vec3.ZERO, 3);
+        var moving = new Sphere(new Vec3(3.25, 0, 0), 2.5);
+        var closer = moving.at(new Vec3(2.75, 0, 0));
+        var apart = moving.at(new Vec3(5.5, 0, 0));
+        Map<Long, List<PowerRange>> visible = Map.of(31L, List.of(anchor));
+        var before = renderer.extract(visible, Map.of(31L, List.of(anchor, moving)), Set.of(31L), 0, 0);
+        var after = renderer.extract(visible, Map.of(31L, List.of(anchor, closer)), Set.of(), 1, 0);
+        var tangent = renderer.extract(visible, Map.of(31L, List.of(anchor, apart)), Set.of(), 2, 0);
+        Map<Long, List<PowerRange>> split = Map.of(31L, List.of(anchor), 32L, List.of(moving));
+        final PowerRangeFrame separate = renderer.extract(split, split, Set.of(), 3, 0);
+        assertEquals(List.of(anchor.center(), moving.center()), this.linkVertices(before));
+        assertEquals(List.of(anchor.center(), closer.center()), this.linkVertices(after));
+        assertTrue(this.linkVertices(tangent).isEmpty());
+        assertTrue(this.linkVertices(separate).isEmpty());
+    }
+
+    private List<Vec3> linkVertices(PowerRangeFrame frame) {
+        var camera = new Vec3(2.5, -1, 3);
+        var vertices = new ArrayList<Vec3>();
+        var format = DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH;
+        try (var lines = new ByteBufferBuilder(16384)) {
+            var edges = new BufferBuilder(lines, PrimitiveTopology.LINES, format);
+            frame.drawLines(new PoseStack().last(), edges, camera);
+            try (var mesh = edges.buildOrThrow()) {
+                var bytes = mesh.vertexBuffer();
+                // LINES 会将每个端点写入两次。
+                for (int i = 0; i < mesh.drawState().vertexCount(); i += 2) {
+                    int pos = i * format.getVertexSize();
+                    if (bytes.getFloat(pos + format.getElement("LineWidth").offset()) <= 1.8f) {
+                        continue;
+                    }
+                    assertEquals(PowerRangeRenderer.color(31), readRgb(bytes, pos + format.getElement("Color").offset()));
+                    vertices.add(camera.add(bytes.getFloat(pos), bytes.getFloat(pos + 4), bytes.getFloat(pos + 8)));
+                }
+            }
+        }
+        return vertices;
+    }
+
+    @Test
     void deficitChangesOnlyTheStripesOfTheAffectedGrid() {
         var renderer = new PowerRangeRenderer();
         Map<Long, List<PowerRange>> groups = Map.of(
@@ -92,12 +137,12 @@ class RangeRenderingTest {
         var deficit = renderer.extract(groups, Set.of(31L), 10, 0);
         var restored = renderer.extract(groups, 10, 0);
         // 先提取三帧再绘制，后续的状态切换不能覆盖前一帧的颜色。
-        assertLayers(normal, false);
-        assertLayers(deficit, true);
-        assertLayers(restored, false);
+        this.assertLayers(normal, false);
+        this.assertLayers(deficit, true);
+        this.assertLayers(restored, false);
     }
 
-    private void assertLayers(PowerRangeRenderer.Frame frame, boolean deficit) {
+    private void assertLayers(PowerRangeFrame frame, boolean deficit) {
         var pose = new PoseStack().last();
         var fillFormat = DefaultVertexFormat.POSITION_COLOR;
         var stripeFormat = DefaultVertexFormat.ENTITY;
@@ -111,42 +156,52 @@ class RangeRenderingTest {
             frame.drawStripes(pose, bands, Vec3.ZERO);
             frame.drawLines(pose, edges, Vec3.ZERO);
             try (var fill = base.buildOrThrow(); var stripe = bands.buildOrThrow(); var border = edges.buildOrThrow()) {
-                var f = fill.vertexBuffer();
-                var s = stripe.vertexBuffer();
+                var fillBytes = fill.vertexBuffer();
+                var stripeBytes = stripe.vertexBuffer();
                 assertEquals(fill.drawState().vertexCount(), stripe.drawState().vertexCount());
                 for (int i = 0; i < fill.drawState().vertexCount(); i++) {
-                    int a = i * fillFormat.getVertexSize();
-                    int b = i * stripeFormat.getVertexSize();
-                    for (int axis = 0; axis < 12; axis += 4) assertEquals(f.getFloat(a + axis), s.getFloat(b + axis));
-                    double u = (f.getFloat(a) + f.getFloat(a + 4) + f.getFloat(a + 8)) * 0.65 - 0.25;
-                    assertEquals(u, s.getFloat(b + stripeFormat.getElement("UV0").offset()), 1e-5);
-                    long grid = f.getFloat(a) < 0 ? 31 : 32;
+                    int fillStart = i * fillFormat.getVertexSize();
+                    int stripeStart = i * stripeFormat.getVertexSize();
+                    for (int axis = 0; axis < 12; axis += 4) {
+                        assertEquals(fillBytes.getFloat(fillStart + axis), stripeBytes.getFloat(stripeStart + axis));
+                    }
+                    double sum = fillBytes.getFloat(fillStart) + fillBytes.getFloat(fillStart + 4) + fillBytes.getFloat(fillStart + 8);
+                    double u = sum * 0.65 - 0.25;
+                    assertEquals(u, stripeBytes.getFloat(stripeStart + stripeFormat.getElement("UV0").offset()), 1e-5);
+                    long grid = fillBytes.getFloat(fillStart) < 0 ? 31 : 32;
                     int rgb = PowerRangeRenderer.color(grid);
-                    int fillColor = a + fillFormat.getElement("Color").offset();
-                    int stripeColor = b + stripeFormat.getElement("Color").offset();
-                    assertEquals(rgb, readRgb(f, fillColor));
-                    assertEquals(deficit && grid == 31 ? 0xFF2020 : rgb, readRgb(s, stripeColor));
-                    int fillAlpha = f.get(fillColor + 3) & 255;
-                    int stripeAlpha = s.get(stripeColor + 3) & 255;
+                    int fillColor = fillStart + fillFormat.getElement("Color").offset();
+                    int stripeColor = stripeStart + stripeFormat.getElement("Color").offset();
+                    assertEquals(rgb, readRgb(fillBytes, fillColor));
+                    int expectedStripe = rgb;
+                    if (deficit && grid == 31) {
+                        expectedStripe = 0xFF2020;
+                    }
+                    assertEquals(expectedStripe, readRgb(stripeBytes, stripeColor));
+                    int fillAlpha = Byte.toUnsignedInt(fillBytes.get(fillColor + 3));
+                    int stripeAlpha = Byte.toUnsignedInt(stripeBytes.get(stripeColor + 3));
                     assertTrue(0 < fillAlpha && fillAlpha < stripeAlpha && stripeAlpha < 255);
                 }
-                var l = border.vertexBuffer();
+                var lineBytes = border.vertexBuffer();
                 for (int i = 0; i < border.drawState().vertexCount(); i++) {
                     int start = i * lineFormat.getVertexSize();
-                    long grid = l.getFloat(start) < 0 ? 31 : 32;
+                    long grid = lineBytes.getFloat(start) < 0 ? 31 : 32;
                     int color = start + lineFormat.getElement("Color").offset();
-                    assertEquals(PowerRangeRenderer.color(grid), readRgb(l, color));
-                    assertEquals(0xD0, l.get(color + 3) & 255);
+                    assertEquals(PowerRangeRenderer.color(grid), readRgb(lineBytes, color));
+                    assertEquals(0xD0, Byte.toUnsignedInt(lineBytes.get(color + 3)));
                 }
             }
         }
     }
 
-    private static int readRgb(java.nio.ByteBuffer bytes, int index) {
-        return (bytes.get(index) & 255) << 16 | (bytes.get(index + 1) & 255) << 8 | bytes.get(index + 2) & 255;
+    private static int readRgb(ByteBuffer bytes, int index) {
+        int red = Byte.toUnsignedInt(bytes.get(index));
+        int green = Byte.toUnsignedInt(bytes.get(index + 1));
+        int blue = Byte.toUnsignedInt(bytes.get(index + 2));
+        return ARGB.color(0, red, green, blue);
     }
 
-    private Sample draw(PowerRange range, long time) {
+    private VertexSample draw(PowerRange range, long time) {
         PoseStack poses = new PoseStack();
         try (var faces = new ByteBufferBuilder(65536); var lines = new ByteBufferBuilder(16384)) {
             var quads = new BufferBuilder(faces, PrimitiveTopology.QUADS, DefaultVertexFormat.ENTITY);
@@ -159,21 +214,18 @@ class RangeRenderingTest {
                 assertTrue(border.drawState().vertexCount() > 0);
                 var bytes = surface.vertexBuffer();
                 var vertex = new Vec3(bytes.getFloat(0), bytes.getFloat(4), bytes.getFloat(8));
-                return new Sample(vertex, bytes.getFloat(DefaultVertexFormat.ENTITY.getElement("UV0").offset()));
+                return new VertexSample(vertex, bytes.getFloat(DefaultVertexFormat.ENTITY.getElement("UV0").offset()));
             }
         }
     }
 
     @Test
     void stripeMaskLeavesTheFillUntintedBetweenBands() throws IOException {
-        try (var resource = getClass().getResourceAsStream("/assets/anvilpower/textures/misc/range_stripe.png")) {
+        try (var resource = this.getClass().getResourceAsStream("/assets/anvilpower/textures/misc/range_stripe.png")) {
             assertNotNull(resource);
             var texture = ImageIO.read(resource);
-            assertEquals(0, texture.getRGB(0, 0) >>> 24);
+            assertEquals(0, ARGB.alpha(texture.getRGB(0, 0)));
             assertEquals(0xFFFFFFFF, texture.getRGB(texture.getWidth() / 2, 0));
         }
-    }
-
-    private record Sample(Vec3 position, float u) {
     }
 }

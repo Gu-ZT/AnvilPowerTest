@@ -18,7 +18,7 @@ final class DroneLauncher extends Item {
     public InteractionResult useOn(UseOnContext context) {
         var level = context.getLevel();
         if (!level.isClientSide()) {
-            PowerDrone drone = new PowerDrone(type.get(), level);
+            PowerDrone drone = new PowerDrone(this.type.get(), level);
             Vec3 center = Vec3.atCenterOf(context.getClickedPos().relative(context.getClickedFace()));
             drone.setPos(center.add(0, -drone.getBbHeight() / 2, 0));
             if (!level.addFreshEntity(drone)) {

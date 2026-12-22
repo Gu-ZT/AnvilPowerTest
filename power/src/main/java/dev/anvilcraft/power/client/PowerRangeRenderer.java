@@ -1,130 +1,82 @@
 package dev.anvilcraft.power.client;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.anvilcraft.power.PowerRange;
-import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
-import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
 
-/** 在提取阶段按电网生成外壳。提交阶段只读快照，不访问世界、实体或上一帧的可变状态。 */
+/// 在客户端提取阶段按电网构建范围外壳和中继连线。复用同一实例可保留上一帧的局部裁剪结果。
+/// 提交阶段通过 [PowerRangeFrame] 绘制，不再访问世界或实体。
 public final class PowerRangeRenderer {
-    private static final Identifier STRIPE = Identifier.fromNamespaceAndPath("anvilpower", "textures/misc/range_stripe.png");
-    private static final int DEFICIT_RGB = 0xFF2020;
-    private static final int FILL_ALPHA = 0x20000000;
-    private static final int STRIPE_ALPHA = 0x58000000;
-    private final Map<Long, CachedShell> cache = new HashMap<>();
+    private static final int HUE_STEPS = 65_536;
+    private static final int STRIPE_PERIOD = 40;
+    private final Map<Long, GridRenderCache> cache = new HashMap<>();
 
-    /** 只散列电网身份，负载变化、过载、旋转和时间都不会造成闪色。 */
+    /// 创建一个具有独立几何缓存的范围渲染器。
+    public PowerRangeRenderer() {}
+
+    /// 只按电网编号的哈希选择色相，负载、旋转和时间不会改变底色。
+    ///
+    /// @param gridId 服务端电网编号
+    /// @return 不含透明度的 `0xRRGGBB` 颜色
     public static int color(long gridId) {
         int hash = Mth.murmurHash3Mixer(Long.hashCode(gridId));
-        return Mth.hsvToRgb((hash & 0xFFFF) / 65536f, 0.76f, 1f) & 0xFFFFFF;
+        float hue = Math.floorMod(hash, HUE_STEPS) / (float) HUE_STEPS;
+        return ARGB.transparent(Mth.hsvToRgb(hue, 0.76f, 1f));
     }
 
-    public Frame extract(Map<Long, List<PowerRange>> groups, long gameTime, float partialTick) {
-        return extract(groups, Set.of(), gameTime, partialTick);
+    /// 提取正常供电的范围外壳，不生成中继连线。
+    ///
+    /// @param groups 按电网编号分组的可见范围
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 当前游戏刻的插值进度
+    /// @return 可在提交阶段绘制的帧
+    public PowerRangeFrame extract(Map<Long, List<PowerRange>> groups, long gameTime, float partialTick) {
+        return this.extract(groups, Set.of(), gameTime, partialTick);
     }
 
-    /** 缺电只影响本帧的条纹颜色，不改变已提取的帧，也不触发外壳重新裁剪。 */
-    public Frame extract(Map<Long, List<PowerRange>> groups, Set<Long> deficits, long gameTime, float partialTick) {
-        cache.keySet().retainAll(groups.keySet());
-        List<Shell> shells = new ArrayList<>();
+    /// 提取带缺电提示的范围外壳，不生成中继连线。缺电只使运动条纹变红。
+    ///
+    /// @param groups 按电网编号分组的可见范围
+    /// @param deficits 发电功率小于用电需求的电网编号集合
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 当前游戏刻的插值进度
+    /// @return 可在提交阶段绘制的帧
+    public PowerRangeFrame extract(Map<Long, List<PowerRange>> groups, Set<Long> deficits, long gameTime, float partialTick) {
+        return this.extract(groups, Map.of(), deficits, gameTime, partialTick);
+    }
+
+    /// 按电网提取并集外壳和中继连线。同一帧共用世界坐标条纹相位，每 `40` 游戏刻循环一次。
+    /// 缺电变化不触发外壳重新裁剪，也不改变此前提取的帧。
+    ///
+    /// @param groups 按电网编号分组的可见范围，忽略编号 `0` 和没有可见范围的电网
+    /// @param relays 按电网编号分组的全部已跟踪连线中继，不应按相机视锥剔除端点
+    /// @param deficits 发电功率小于用电需求的电网编号集合
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 当前游戏刻的插值进度
+    /// @return 包含几何、颜色和条纹相位的帧
+    public PowerRangeFrame extract(
+        Map<Long, List<PowerRange>> groups,
+        Map<Long, List<PowerRange>> relays,
+        Set<Long> deficits,
+        long gameTime,
+        float partialTick
+    ) {
+        this.cache.keySet().retainAll(groups.keySet());
+        List<GridRenderState> grids = new ArrayList<>();
         groups.forEach((id, ranges) -> {
-            if (id == 0 || ranges.isEmpty()) return;
-            CachedShell cached = cache.get(id);
-            if (cached == null || !cached.ranges.equals(ranges)) {
-                cached = new CachedShell(List.copyOf(ranges), MeshUnion.build(ranges), color(id));
-                cache.put(id, cached);
+            if (id == 0 || ranges.isEmpty()) {
+                return;
             }
-            shells.add(new Shell(cached.mesh, cached.rgb, deficits.contains(id) ? DEFICIT_RGB : cached.rgb));
+            GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
+            grids.add(grid.extract(ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
         });
-        return new Frame(shells, (gameTime % 40 + partialTick) / 40.0);
-    }
-
-    private record CachedShell(List<PowerRange> ranges, RangeMesh mesh, int rgb) {}
-    private record Shell(RangeMesh mesh, int rgb, int stripeRgb) {}
-
-    public static final class Frame {
-        private final List<Shell> shells;
-        private final double phase;
-
-        private Frame(List<Shell> shells, double phase) {
-            this.shells = shells;
-            this.phase = phase;
-        }
-
-        public void submit(PoseStack poses, SubmitNodeCollector collector, Vec3 camera) {
-            if (shells.isEmpty()) return;
-            collector.submitCustomGeometry(poses, RenderTypes.debugQuads(),
-                (pose, buffer) -> drawFill(pose, buffer, camera));
-            collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
-                (pose, buffer) -> drawStripes(pose, buffer, camera));
-            collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
-                (pose, buffer) -> drawLines(pose, buffer, camera));
-        }
-
-        void drawFill(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
-            for (Shell shell : shells) {
-                int color = FILL_ALPHA | shell.rgb;
-                emitQuads(shell.mesh, p -> vertex(buffer, pose, p, camera, color));
-            }
-        }
-
-        void drawStripes(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
-            // 只减去相机附近的整数个周期，远离原点仍有浮点精度，移动相机不会拖动条纹。
-            double offset = Math.floor(project(camera)) + phase;
-            for (Shell shell : shells) {
-                int color = STRIPE_ALPHA | shell.stripeRgb;
-                emitQuads(shell.mesh, p -> vertex(buffer, pose, p, camera, color)
-                    .setUv((float) (project(p) - offset), 0.5f)
-                    .setOverlay(OverlayTexture.NO_OVERLAY).setUv2(240, 240).setNormal(0, 1, 0));
-            }
-        }
-
-        void drawLines(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
-            for (Shell shell : shells) {
-                for (RangeMesh.Edge edge : shell.mesh.edges()) {
-                    Vec3 direction = edge.direction();
-                    lineVertex(buffer, pose, edge.start(), camera, direction, shell.rgb);
-                    lineVertex(buffer, pose, edge.end(), camera, direction, shell.rgb);
-                }
-            }
-        }
-    }
-
-    private static double project(Vec3 p) {
-        return (p.x + p.y + p.z) * 0.65;
-    }
-
-    private static void emitQuads(RangeMesh mesh, Consumer<Vec3> vertex) {
-        for (List<Vec3> polygon : mesh.faces()) {
-            // 两个相邻扇形三角形合为一张四边形，奇数剩余的三角形重复末顶点。
-            for (int i = 1; i + 1 < polygon.size(); i += 2) {
-                vertex.accept(polygon.getFirst());
-                vertex.accept(polygon.get(i));
-                vertex.accept(polygon.get(i + 1));
-                vertex.accept(polygon.get(Math.min(i + 2, polygon.size() - 1)));
-            }
-        }
-    }
-
-    private static VertexConsumer vertex(VertexConsumer buffer, PoseStack.Pose pose, Vec3 p, Vec3 camera, int color) {
-        return buffer.addVertex(pose, (float) (p.x - camera.x), (float) (p.y - camera.y), (float) (p.z - camera.z))
-            .setColor(color);
-    }
-
-    private static void lineVertex(VertexConsumer buffer, PoseStack.Pose pose, Vec3 p, Vec3 camera, Vec3 dir, int rgb) {
-        vertex(buffer, pose, p, camera, 0xD0000000 | rgb)
-            .setNormal(pose, (float) dir.x, (float) dir.y, (float) dir.z).setLineWidth(1.8f);
+        double phase = (gameTime % STRIPE_PERIOD + partialTick) / (double) STRIPE_PERIOD;
+        return new PowerRangeFrame(grids, phase);
     }
 }
