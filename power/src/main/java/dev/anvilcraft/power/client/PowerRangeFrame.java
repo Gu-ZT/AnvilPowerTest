@@ -23,15 +23,35 @@ public final class PowerRangeFrame {
     private final List<GridRenderState> grids;
     final List<SurfaceBatch> surfaces;
     final double phase;
+    private final long linkAge;
 
     PowerRangeFrame(List<GridRenderState> grids, double phase) {
-        this(grids, phase, List.of());
+        this(grids, phase, List.of(), 0);
     }
 
-    PowerRangeFrame(List<GridRenderState> grids, double phase, List<SurfaceBatch> surfaces) {
+    PowerRangeFrame(List<GridRenderState> grids, double phase, List<SurfaceBatch> surfaces, long age) {
+        this.linkAge = age;
         this.surfaces = List.copyOf(surfaces);
         this.grids = List.copyOf(grids);
         this.phase = phase;
+    }
+
+    /// 获取本帧通过精确范围检测的中继线段总数，不含外壳边框。
+    ///
+    /// @return 实际提交的连线条数
+    public int linkCount() {
+        int count = 0;
+        for (var grid : this.grids) {
+            count += grid.links().size();
+        }
+        return count;
+    }
+
+    /// 计算本帧仍在更新的中继剖分使用的最旧快照年龄。静态或尚无连线时为零。
+    ///
+    /// @return 滞后游戏刻数，端点位置仍使用本帧插值
+    public long linkAge() {
+        return this.linkAge;
     }
 
     /// 依次提交半透明底面、运动条纹、边框与中继连线。空帧不提交绘制指令。
@@ -43,10 +63,12 @@ public final class PowerRangeFrame {
         if (this.grids.isEmpty()) {
             return;
         }
-        collector.submitCustomGeometry(poses, RenderTypes.debugQuads(),
-            (pose, buffer) -> this.drawFill(pose, buffer, camera));
-        collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
-            (pose, buffer) -> this.drawStripes(pose, buffer, camera));
+        if (this.grids.getFirst().mesh() != RangeMesh.EMPTY) {
+            collector.submitCustomGeometry(poses, RenderTypes.debugQuads(),
+                (pose, buffer) -> this.drawFill(pose, buffer, camera));
+            collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
+                (pose, buffer) -> this.drawStripes(pose, buffer, camera));
+        }
         collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
             (pose, buffer) -> this.drawLines(pose, buffer, camera));
     }

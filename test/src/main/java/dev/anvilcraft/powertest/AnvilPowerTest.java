@@ -15,10 +15,12 @@ import net.neoforged.fml.common.Mod;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Mod(AnvilPowerTest.ID)
 public final class AnvilPowerTest {
     public static final String ID = "anvilpowertest";
+    static final AtomicLong SOURCE_IDS = new AtomicLong();
     private static final Registrum REGISTRUM = Registrum.create(ID).defaultCreativeTab(CreativeModeTabs.REDSTONE_BLOCKS);
     public static final BlockEntry<DeviceBlock> GENERATOR = device("generator");
     public static final BlockEntry<DeviceBlock> RELAY = device("relay");

@@ -105,15 +105,17 @@ public final class RangePipeline implements AutoCloseable {
     ///
     /// @param pass 引擎拥有的当前渲染通道
     /// @param stage 改进透明度阶段，普通透明度传 `null`
-    public void draw(RenderPass pass, @Nullable OitStage stage) {
+    /// @return 本次通道实际绘制的范围数量
+    public int draw(RenderPass pass, @Nullable OitStage stage) {
         // 在首次进入对应世界通道时解析管线，避免驱动延迟到摆放第一个设备才编译。
         var compiled = RenderSystem.getCompiledPipeline(pipeline(stage), pass.activeSubpass());
         if (this.count == 0 || this.storage == null || !this.uploaded) {
-            return;
+            return 0;
         }
         pass.setPipeline(compiled);
         pass.setUniform("Ranges", this.storage);
         pass.draw(6, this.count * 2, 0, 0);
+        return this.count;
     }
 
     /// 在所有透明度阶段结束后清除提交状态。

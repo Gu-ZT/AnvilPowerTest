@@ -67,41 +67,68 @@ public final class PowerRangeRenderer {
         long gameTime,
         float partialTick
     ) {
-        return this.extractInternal(groups, relays, deficits, gameTime, partialTick, false);
+        this.prune(groups);
+        List<GridRenderState> grids = new ArrayList<>();
+        groups.forEach((id, ranges) -> {
+            if (id != 0 && (!ranges.isEmpty() || relays.containsKey(id))) {
+                GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
+                grid.tracked.reset();
+                grids.add(grid.extract(ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
+            }
+        });
+        return new PowerRangeFrame(grids, phase(gameTime, partialTick));
     }
 
     /// 提取解析外壳与连线，使用 [RangePipeline] 绘制外壳，连线仍由 [PowerRangeFrame#submit] 提交。
     ///
     /// @param groups 按电网分组的可见范围
-    /// @param relays 各电网所有跟踪中的连线端点
+    /// @param relays 各电网所有跟踪中的连线端点，按稳定顺序提交；大网异步剖分完成前不复用旧成员的连线
     /// @param deficits 缺电电网编号
     /// @param gameTime 世界游戏刻
     /// @param partialTick 插值进度
     /// @return 不持有世界或实体引用的本帧快照
     public PowerRangeFrame extractAnalytic(
-        Map<Long, List<PowerRange>> groups, Map<Long, List<PowerRange>> relays, Set<Long> deficits, long gameTime, float partialTick
+        Map<Long, List<PowerRange>> groups, Map<Long, List<RelayPoint>> relays, Set<Long> deficits, long gameTime, float partialTick
     ) {
-        return this.extractInternal(groups, relays, deficits, gameTime, partialTick, true);
-    }
-
-    private PowerRangeFrame extractInternal(
-        Map<Long, List<PowerRange>> groups, Map<Long, List<PowerRange>> relays, Set<Long> deficits,
-        long gameTime, float partialTick, boolean analytic
-    ) {
-        this.cache.keySet().retainAll(groups.keySet());
+        this.prune(groups);
         List<SurfaceBatch> surfaces = new ArrayList<>();
         List<GridRenderState> grids = new ArrayList<>();
-        groups.forEach((id, ranges) -> {
-            if (id == 0 || (ranges.isEmpty() && !relays.containsKey(id))) {
-                return;
+        long age = 0;
+        for (var entry : groups.entrySet()) {
+            long id = entry.getKey();
+            if (id == 0) {
+                continue;
             }
             GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
-            if (analytic && !ranges.isEmpty()) {
-                surfaces.add(grid.surfaces(ranges, deficits.contains(id)));
+            if (!entry.getValue().isEmpty()) {
+                surfaces.add(grid.surfaces(entry.getValue(), deficits.contains(id)));
             }
-            grids.add(grid.extract(analytic ? List.of() : ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
+            if (relays.containsKey(id)) {
+                grids.add(grid.lines(relays.get(id), gameTime));
+                age = Math.max(age, grid.tracked.age(gameTime));
+            } else {
+                grid.tracked.reset();
+            }
+        }
+        return new PowerRangeFrame(grids, phase(gameTime, partialTick), surfaces, age);
+    }
+
+    private static double phase(long gameTime, float partialTick) {
+        return (gameTime % STRIPE_PERIOD + partialTick) / (double) STRIPE_PERIOD;
+    }
+
+    private void prune(Map<Long, List<PowerRange>> groups) {
+        this.cache.entrySet().removeIf(entry -> {
+            if (groups.containsKey(entry.getKey())) {
+                return false;
+            }
+            entry.getValue().tracked.reset();
+            return true;
         });
-        double phase = (gameTime % STRIPE_PERIOD + partialTick) / (double) STRIPE_PERIOD;
-        return new PowerRangeFrame(grids, phase, surfaces);
+    }
+
+    /// 卸载世界或停用显示时释放缓存并撤回尚未执行的异步剖分，已提取的帧仍可绘制。
+    public void clear() {
+        this.prune(Map.of());
     }
 }

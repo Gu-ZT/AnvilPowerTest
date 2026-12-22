@@ -4,6 +4,7 @@ import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.client.PowerRangeFrame;
 import dev.anvilcraft.power.client.PowerRangeRenderer;
 import dev.anvilcraft.power.client.RangePipeline;
+import dev.anvilcraft.power.client.RelayPoint;
 import dev.anvilcraft.powertest.AnvilPowerTest;
 import dev.anvilcraft.powertest.GridView;
 import dev.anvilcraft.powertest.RangeSource;
@@ -33,7 +34,10 @@ public final class PowerRangeRenderEvents {
     public static boolean showLinks = true;
     private static final boolean ANALYTIC = !Boolean.getBoolean("anvilpower.cpuRenderer");
     private static final RangePipeline PIPELINE = new RangePipeline();
-    private static PowerRangeRenderer renderer = new PowerRangeRenderer();
+    private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
+    public static int emittedLinks;
+    public static long linkAge;
+    public static int drawnRanges;
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
 
@@ -41,13 +45,18 @@ public final class PowerRangeRenderEvents {
 
     @SubscribeEvent
     public static void extract(ExtractLevelRenderStateEvent event) {
+        emittedLinks = 0;
+        drawnRanges = 0;
+        linkAge = 0;
         if (!showRanges && !showLinks) {
+            RENDERER.clear();
             return;
         }
         var level = event.getLevel();
         float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
         Map<Long, List<PowerRange>> relays = new LinkedHashMap<>();
+        Map<Long, List<RelayPoint>> points = new LinkedHashMap<>();
         Set<Long> deficits = new HashSet<>();
         for (RangeSource source : level.getData(AnvilPowerTest.SOURCES)) {
             GridView view = source.view();
@@ -58,7 +67,11 @@ public final class PowerRangeRenderEvents {
             PowerRange range = source.displayRange(partialTick);
             // 先按电网收齐连线点，再做外壳视锥剔除，避免转动镜头时对角线跳变。
             if (showLinks && source.isLinkRelay()) {
-                relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
+                if (ANALYTIC) {
+                    points.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(new RelayPoint(source.sourceId(), range));
+                } else {
+                    relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
+                }
             }
             if (event.getFrustum().isVisible(range.bounds())) {
                 List<PowerRange> visible = groups.computeIfAbsent(gridId, ignored -> new ArrayList<>());
@@ -72,9 +85,9 @@ public final class PowerRangeRenderEvents {
         }
         PowerRangeFrame frame;
         if (ANALYTIC) {
-            frame = renderer.extractAnalytic(groups, relays, deficits, level.getGameTime(), partialTick);
+            frame = RENDERER.extractAnalytic(groups, points, deficits, level.getGameTime(), partialTick);
         } else {
-            frame = renderer.extract(groups, relays, deficits, level.getGameTime(), partialTick);
+            frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
         }
         event.getRenderState().setRenderData(RANGES, frame);
     }
@@ -85,6 +98,8 @@ public final class PowerRangeRenderEvents {
         PowerRangeFrame frame = state.getRenderData(RANGES);
         if (frame != null) {
             PIPELINE.prepare(frame, state.cameraRenderState);
+            emittedLinks = frame.linkCount();
+            linkAge = frame.linkAge();
             frame.submit(event.getPoseStack(), event.getSubmitNodeCollector(), state.cameraRenderState.pos);
         }
     }
@@ -99,14 +114,14 @@ public final class PowerRangeRenderEvents {
     @SubscribeEvent
     public static void classic(RenderLevelStageEvent.AfterTranslucentFeatures event) {
         if (ANALYTIC) {
-            PIPELINE.draw(event.getRenderPass(), null);
+            drawnRanges = PIPELINE.draw(event.getRenderPass(), null);
         }
     }
 
     @SubscribeEvent
     public static void improved(RenderLevelStageEvent.OitTranslucent event) {
         if (ANALYTIC) {
-            PIPELINE.draw(event.getRenderPass(), event.getOitStage());
+            drawnRanges = PIPELINE.draw(event.getRenderPass(), event.getOitStage());
         }
     }
 
@@ -118,11 +133,12 @@ public final class PowerRangeRenderEvents {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         PIPELINE.close();
-        renderer = new PowerRangeRenderer();
+        RENDERER.clear();
     }
 
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
+        RENDERER.clear();
         PIPELINE.close();
     }
 }

@@ -26,6 +26,7 @@ public final class PowerDrone extends Entity implements RangeSource {
     static double radius = 2.5;
     static double amplitude = 4;
     static BiConsumer<PowerPort, Vec3> movement = PowerPort::moveTo;
+    private final long sourceId = AnvilPowerTest.SOURCE_IDS.incrementAndGet();
     private @Nullable PowerPort port;
     private int phase;
     private boolean paused;
@@ -44,6 +45,11 @@ public final class PowerDrone extends Entity implements RangeSource {
     }
 
     @Override
+    public long sourceId() {
+        return this.sourceId;
+    }
+
+    @Override
     public boolean isLinkRelay() {
         return AnvilPowerTest.LINK_RELAY_DRONE.is(this);
     }
@@ -59,14 +65,19 @@ public final class PowerDrone extends Entity implements RangeSource {
     @Override
     public void onAddedToLevel() {
         super.onAddedToLevel();
+        this.attach();
+    }
+
+    void attach() {
         if (this.level() instanceof ServerLevel server && this.port == null) {
             Sphere range = new Sphere(this.getBoundingBox().getCenter(), radius);
             Power power = this.isRelay() ? Power.IDLE : new Power(8, 0);
-            this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, PowerNetworkListener.display((source, before, after) -> {
+            var listener = PowerNetworkListener.display((source, before, after) -> {
                 if (after.size() > 0) {
                     this.publish(after, after.generation() > 0 && after.working(), 0);
                 }
-            }));
+            });
+            this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, listener);
         } else if (this.level().isClientSide()) {
             this.level().getData(AnvilPowerTest.SOURCES).add(this);
         }
@@ -74,6 +85,11 @@ public final class PowerDrone extends Entity implements RangeSource {
 
     @Override
     public void onRemovedFromLevel() {
+        this.detach();
+        super.onRemovedFromLevel();
+    }
+
+    void detach() {
         if (this.port != null) {
             this.port.close();
             this.port = null;
@@ -81,7 +97,6 @@ public final class PowerDrone extends Entity implements RangeSource {
         if (this.level().isClientSide()) {
             this.level().getData(AnvilPowerTest.SOURCES).remove(this);
         }
-        super.onRemovedFromLevel();
     }
 
     @Override

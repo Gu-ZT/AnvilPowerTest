@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 /// 方块坐标只在宿主内部使用。功率、拓扑和设备状态只由服务端判定。
 public final class DeviceBlockEntity extends BlockEntity implements RangeSource {
     static double relayRadius = 3;
+    private final long sourceId = AnvilPowerTest.SOURCE_IDS.incrementAndGet();
     private @Nullable PowerPort port;
     private int orientation;
     private boolean disabled;
@@ -50,6 +51,11 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
             return new Sphere(center, relayRadius);
         }
         return OrientedBox.cube(center, 0.5);
+    }
+
+    @Override
+    public long sourceId() {
+        return this.sourceId;
     }
 
     @Override
@@ -136,7 +142,7 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
         }
     }
 
-    private void detach() {
+    void detach() {
         if (this.port != null) {
             this.port.close();
             this.port = null;

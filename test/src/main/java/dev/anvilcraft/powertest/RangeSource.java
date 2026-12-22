@@ -7,6 +7,8 @@ import net.neoforged.neoforge.attachment.IAttachmentHolder;
 
 /// 提供方块或实体的可视范围，并通过 AnvilLib 的同步附件发布显示状态。
 public interface RangeSource extends IAttachmentHolder {
+    long sourceId();
+
     PowerRange displayRange(float partialTick);
 
     /// 由方块或实体类型决定，不占用额外的网络同步字段。

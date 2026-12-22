@@ -1,11 +1,31 @@
 package dev.anvilcraft.power;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
-import java.util.Set;
+/// 从最后一个顶点计算相对外接球。邻接槽依次对应 ABC、ABD、ACD、BCD 面。
+final class DelaunayTetrahedron {
+    final int a;
+    final int b;
+    final int c;
+    final int d;
+    final DelaunayTetrahedron[] adjacent = new DelaunayTetrahedron[4];
+    private final Vec3 base;
+    private final Vec3 diameter;
+    int index;
+    int visited;
+    boolean removed;
 
-/// 四个递增的顶点索引和外接球参数。以最后一个顶点为基点，避免大坐标平方相减。
-record DelaunayTetrahedron(int a, int b, int c, int d, Vec3 base, Vec3 diameter) {
+    DelaunayTetrahedron(int a, int b, int c, int d, Vec3 base, Vec3 diameter) {
+        this.a = a;
+        this.b = b;
+        this.c = c;
+        this.d = d;
+        this.base = base;
+        this.diameter = diameter;
+    }
+
     boolean containsInCircumsphere(Vec3 point) {
         double dx = point.x - this.base.x;
         double dy = point.y - this.base.y;
@@ -18,17 +38,40 @@ record DelaunayTetrahedron(int a, int b, int c, int d, Vec3 base, Vec3 diameter)
         return squared - (x + y + z) <= tolerance;
     }
 
-    void toggleFaces(Set<DelaunayFace> boundary) {
-        toggle(boundary, new DelaunayFace(this.a, this.b, this.c));
-        toggle(boundary, new DelaunayFace(this.a, this.b, this.d));
-        toggle(boundary, new DelaunayFace(this.a, this.c, this.d));
-        toggle(boundary, new DelaunayFace(this.b, this.c, this.d));
+    void finish(DelaunayEdges edges) {
+        edges.add(this.a, this.b);
+        edges.add(this.a, this.c);
+        edges.add(this.a, this.d);
+        edges.add(this.b, this.c);
+        edges.add(this.b, this.d);
+        edges.add(this.c, this.d);
     }
 
-    private static void toggle(Set<DelaunayFace> boundary, DelaunayFace face) {
-        // 被两个待删除四面体共享的面位于空腔内部。
-        if (!boundary.add(face)) {
-            boundary.remove(face);
+    void replace(DelaunayTetrahedron old, @Nullable DelaunayTetrahedron next) {
+        for (int i = 0; i < this.adjacent.length; i++) {
+            if (this.adjacent[i] == old) {
+                this.adjacent[i] = next;
+                return;
+            }
+        }
+        throw new IllegalStateException("Inconsistent Delaunay neighbors");
+    }
+
+    // 所有新单元共享最后一个顶点，另两个面顶点即可唯一定位待连接的面。
+    void pair(Long2ObjectMap<DelaunayTetrahedron> open, int slot, int first, int second) {
+        long key = (long) first << 32 | second;
+        var other = open.remove(key);
+        if (other == null) {
+            open.put(key, this);
+            return;
+        }
+        this.adjacent[slot] = other;
+        if (other.a != first) {
+            other.adjacent[3] = this;
+        } else if (other.b == second) {
+            other.adjacent[1] = this;
+        } else {
+            other.adjacent[2] = this;
         }
     }
 }

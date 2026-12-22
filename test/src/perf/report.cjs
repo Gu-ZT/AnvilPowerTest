@@ -20,9 +20,14 @@ const rows = stages.map(s => {
     const f = frames.filter(x => x.stage === s.stage);
     const t = ticks.filter(x => x.stage === s.stage && x.end_ns > s.start_ns && x.end_ns <= s.end_ns);
     if (f.length !== s.samples || !f.length || t.length < 2) throw Error('Incomplete stage ' + s.stage);
+    const lines = ['links', 'full'].includes(s.display);
+    const shell = ['shell', 'full'].includes(s.display);
+    const edges = f.map(x => x.edges).sort((a,b) => a - b);
+    const ages = f.map(x => x.age).sort((a,b) => a - b);
     const valid = s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
         x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
-        x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (['links','full'].includes(s.display) ? s.n : 0));
+        x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n : 0) &&
+        x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
     const frame = times(f, 'frame_ns'), tick = times(t, 'tick_ns');
     const seconds = (s.end_ns - s.start_ns) / 1e9;
     const fps = f.length / seconds, tps = (t.length - 1) * 1e9 / (t.at(-1).end_ns - t[0].end_ns);
@@ -31,7 +36,10 @@ const rows = stages.map(s => {
         frames:f.length, fps:fmt(fps), frame_p95:fmt(p(frame,.95)), frame_p99:fmt(p(frame,.99)), frame_max:fmt(frame.at(-1)),
         extract_ms:fmt(mean(times(f,'extract_ns'))), ticks:t.length, tps:fmt(tps), mspt:fmt(mean(tick)),
         tick_p95:fmt(p(tick,.95)), tick_p99:fmt(p(tick,.99)), tick_max:fmt(tick.at(-1)), move_ms:fmt(mean(times(t,'move_ns'))),
-        initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6, valid, steady:valid && steady};
+        edges_min:edges[0], edges_max:edges.at(-1), age_p99:p(ages,.99), age_max:ages.at(-1),
+        initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6,
+        host_ms:s.host_ns/1e6, commit_ms:(s.setup_ns - s.host_ns)/1e6, detach_ms:s.detach_ns/1e6, attach_ms:s.attach_ns/1e6,
+        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, valid, steady:valid && steady};
 });
 const columns = Object.keys(rows[0]);
 const write = (name, lines) => fs.writeFileSync(path.join(root, '..', name), lines.join('\n') + '\n');

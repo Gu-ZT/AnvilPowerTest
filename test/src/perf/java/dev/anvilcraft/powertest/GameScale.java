@@ -43,6 +43,13 @@ public final class GameScale {
     private static volatile int request = -1;
     private static volatile boolean quit;
     private static volatile long setupTime;
+    private static volatile long hostTime;
+    private static volatile long detachTime;
+    private static volatile long attachTime;
+    private static long setupStart;
+    private static long warmMax;
+    private static long linksReady;
+    private static long firstShown;
     private static int delay;
     private static boolean started;
     private static boolean ready;
@@ -100,10 +107,10 @@ public final class GameScale {
                 moveTime += System.nanoTime() - before;
                 moves++;
             };
-            frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,width,height,iconified");
+            frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,width,height,iconified,edges,surfaces,age");
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
-                + "initial_ns,first_frame_ns,setup_ns,throttle");
+                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns");
             String world = "Perf-" + System.currentTimeMillis();
             var settings = new LevelSettings(world, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
@@ -155,12 +162,27 @@ public final class GameScale {
                 int height = "baseline".equals(System.getProperty("power.suite")) ? 192 : 272;
                 player.teleportTo(level, 0.5, height, 0.5, Set.of(), 0, 90, true);
             }
-            long before = System.nanoTime();
-            level.getData(AnvilPowerTest.NETWORK).batch(batch -> setup(level, SCENES.get(serverStage)));
-            setupTime = System.nanoTime() - before;
+            detachTime = 0;
+            attachTime = 0;
+            setupStart = System.nanoTime();
+            level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
+                setup(level, SCENES.get(serverStage));
+                hostTime = System.nanoTime() - setupStart;
+            });
+            setupTime = System.nanoTime() - setupStart;
             settle = serverStage == 0 ? 180 : 40;
             System.out.println("PERF SETUP " + serverStage + " " + SCENES.get(serverStage) + " ms=" + setupTime / 1e6);
             return;
+        }
+        // 放置与电网接入分开计量。保留原来的整场摆放突发，并在全部真实宿主就绪后再整网拔插。
+        if (serverStage > 0 && SCENES.get(serverStage).count() >= 2048) {
+            if (settle == 25) {
+                detachTime = switchAll(level, false);
+            } else if (settle == 24) {
+                attachTime = switchAll(level, true);
+                System.out.println("PERF SWITCH " + serverStage + " host=" + hostTime / 1e6 + " commit=" + (setupTime - hostTime) / 1e6
+                    + " detach=" + detachTime / 1e6 + " attach=" + attachTime / 1e6);
+            }
         }
         if (settle > 0 && --settle == 0) {
             int n = 0;
@@ -180,6 +202,35 @@ public final class GameScale {
             long duration = times[server.getTickCount() % times.length];
             ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime);
         }
+    }
+
+    private static long switchAll(ServerLevel level, boolean connect) {
+        long before = System.nanoTime();
+        level.getData(AnvilPowerTest.NETWORK).batch(batch -> {
+            for (var pos : BLOCKS) {
+                if (!(level.getBlockEntity(pos) instanceof DeviceBlockEntity device)) {
+                    throw new IllegalStateException("Missing loaded block at " + pos);
+                }
+                if (connect) {
+                    device.attach();
+                } else {
+                    device.detach();
+                }
+            }
+            for (var drone : DRONES) {
+                if (connect) {
+                    drone.attach();
+                } else {
+                    drone.detach();
+                }
+            }
+        });
+        long elapsed = System.nanoTime() - before;
+        Vec3 point = BLOCKS.isEmpty() ? DRONES.getFirst().getBoundingBox().getCenter() : Vec3.atCenterOf(BLOCKS.iterator().next());
+        if (!connect && !level.getData(AnvilPowerTest.NETWORK).at(point).isEmpty()) {
+            throw new IllegalStateException("Failed to disconnect grid");
+        }
+        return elapsed;
     }
 
     private static void setup(ServerLevel level, PerfScene scene) {
@@ -275,11 +326,20 @@ public final class GameScale {
             frameStage = id;
             initial = extractTime;
             firstFrame = interval;
+            firstShown = now - interval;
+            linksReady = PowerRangeRenderEvents.emittedLinks > 0 ? interval : 0;
+            warmMax = interval;
             captured = false;
             warmUntil = now + 2_200_000_000L;
             start = 0;
             samples = 0;
             return;
+        }
+        if (!captured) {
+            warmMax = Math.max(warmMax, interval);
+        }
+        if (linksReady == 0 && PowerRangeRenderEvents.emittedLinks > 0) {
+            linksReady = now - firstShown;
         }
         if (!captured && id > 0 && now >= warmUntil - 1_200_000_000L) {
             captured = true;
@@ -296,13 +356,15 @@ public final class GameScale {
         var mc = Minecraft.getInstance();
         var w = mc.getWindow();
         frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
-            + w.getWidth() + "," + w.getHeight() + "," + w.isIconified());
+            + w.getWidth() + "," + w.getHeight() + "," + w.isIconified() + "," + PowerRangeRenderEvents.emittedLinks + ","
+            + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge);
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
             String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
                 + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
-                + mc.getFramerateLimitTracker().getThrottleReason();
+                + mc.getFramerateLimitTracker().getThrottleReason() + "," + hostTime + "," + detachTime + "," + attachTime + ","
+                + warmMax + "," + linksReady;
             stages.println(line);
             stages.flush();
             frames.flush();

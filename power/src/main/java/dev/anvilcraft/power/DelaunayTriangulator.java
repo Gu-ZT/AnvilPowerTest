@@ -5,10 +5,9 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /// 将 AnvilCraft 的增量 Delaunay 剖分从投影三角形扩展到空间四面体。
 /// 生成的中继连线只用于显示，不参与电网的连通和功率判定。
@@ -40,7 +39,7 @@ public final class DelaunayTriangulator {
             return List.of();
         }
         List<Vec3> centers = new ArrayList<>(sites.keySet());
-        Collection<LineSegment> candidates = isCollinear(centers) ? chain(centers) : subdivide(centers);
+        List<LineSegment> candidates = solve(centers);
         return candidates.stream()
             .filter(edge -> overlaps(sites.get(edge.start()), sites.get(edge.end())))
             .toList();
@@ -58,16 +57,45 @@ public final class DelaunayTriangulator {
         return false;
     }
 
-    private static boolean isCollinear(List<Vec3> points) {
+    /// 只计算几何候选边，不进行供电范围过滤。可在工作线程使用，返回的端点不依赖任何世界对象。
+    ///
+    /// @param positions 未按视锥裁剪的同网中心快照，重复中心只插入一次
+    /// @return 以字典序定向的去重候选边，显示前仍需按当前范围判断是否相交
+    public static List<LineSegment> candidates(Collection<Vec3> positions) {
+        var unique = new TreeSet<>(COORDINATE_ORDER);
+        for (Vec3 pos : positions) {
+            unique.add(pos.add(0.0));
+        }
+        return solve(new ArrayList<>(unique));
+    }
+
+    private static List<LineSegment> solve(List<Vec3> points) {
+        if (points.size() < 2) {
+            return List.of();
+        }
         Vec3 origin = points.getFirst();
         Vec3 axis = points.getLast().subtract(origin);
-        for (int i = 1; i + 1 < points.size(); i++) {
-            Vec3 offset = points.get(i).subtract(origin);
-            if (axis.cross(offset).lengthSqr() > 1e-24 * axis.lengthSqr() * offset.lengthSqr()) {
-                return false;
+        Vec3 normal = Vec3.ZERO;
+        double extent = 0;
+        for (Vec3 point : points) {
+            Vec3 delta = point.subtract(origin);
+            Vec3 cross = axis.cross(delta);
+            extent = Math.max(extent, delta.lengthSqr());
+            if (cross.lengthSqr() > normal.lengthSqr()) {
+                normal = cross;
             }
         }
-        return true;
+        if (normal.lengthSqr() <= 1e-24 * axis.lengthSqr() * extent) {
+            return List.copyOf(chain(points));
+        }
+        normal = normal.scale(1 / normal.length());
+        double epsilon = 1e-12 * Math.sqrt(extent);
+        for (Vec3 point : points) {
+            if (Math.abs(point.subtract(origin).dot(normal)) > epsilon) {
+                return subdivide(points);
+            }
+        }
+        return new DelaunayPlane(points, normal).triangulate();
     }
 
     private static List<LineSegment> chain(List<Vec3> points) {
@@ -78,38 +106,11 @@ public final class DelaunayTriangulator {
         return edges;
     }
 
-    private static Set<LineSegment> subdivide(List<Vec3> centers) {
+    private static List<LineSegment> subdivide(List<Vec3> centers) {
         List<Vec3> points = createLocalPoints(centers);
-        List<DelaunayTetrahedron> tetrahedra = new ArrayList<>();
-        addTetrahedron(tetrahedra, points, 0, 1, 2, 3);
-        Set<DelaunayFace> boundary = new LinkedHashSet<>();
-        // 共球时新点接管空腔，规则格的最大角因此与最小角相连。
-        for (int i = SUPER_VERTICES; i < points.size(); i++) {
-            Vec3 next = points.get(i);
-            boundary.clear();
-            tetrahedra.removeIf(cell -> {
-                if (!cell.containsInCircumsphere(next)) {
-                    return false;
-                }
-                cell.toggleFaces(boundary);
-                return true;
-            });
-            for (DelaunayFace face : boundary) {
-                addTetrahedron(tetrahedra, points, face.a(), face.b(), face.c(), i);
-            }
-        }
-
-        // 共面时每个四面体都含辅助点，不能丢掉整个四面体，只去掉带辅助端点的边。
-        Set<LineSegment> edges = new LinkedHashSet<>();
-        for (DelaunayTetrahedron cell : tetrahedra) {
-            addEdge(edges, centers, cell.a(), cell.b());
-            addEdge(edges, centers, cell.a(), cell.c());
-            addEdge(edges, centers, cell.a(), cell.d());
-            addEdge(edges, centers, cell.b(), cell.c());
-            addEdge(edges, centers, cell.b(), cell.d());
-            addEdge(edges, centers, cell.c(), cell.d());
-        }
-        return edges;
+        var edges = new DelaunayEdges(centers, SUPER_VERTICES);
+        new DelaunaySpace(points).subdivide(edges);
+        return edges.lines();
     }
 
     private static List<Vec3> createLocalPoints(List<Vec3> centers) {
@@ -129,30 +130,5 @@ public final class DelaunayTriangulator {
             points.add(center.subtract(origin));
         }
         return points;
-    }
-
-    private static void addEdge(Set<LineSegment> edges, List<Vec3> centers, int a, int b) {
-        // 所有面的索引保持递增，因此 a 是较小者，且一条边只会有一个方向。
-        if (a >= SUPER_VERTICES) {
-            edges.add(new LineSegment(centers.get(a - SUPER_VERTICES), centers.get(b - SUPER_VERTICES)));
-        }
-    }
-
-    private static void addTetrahedron(List<DelaunayTetrahedron> tetrahedra, List<Vec3> points, int a, int b, int c, int d) {
-        Vec3 base = points.get(d);
-        Vec3 u = points.get(a).subtract(base);
-        Vec3 v = points.get(b).subtract(base);
-        Vec3 w = points.get(c).subtract(base);
-        Vec3 cross = v.cross(w);
-        double determinant = u.dot(cross);
-        if (Math.abs(determinant) <= 1e-13 * Math.sqrt(u.lengthSqr() * v.lengthSqr() * w.lengthSqr())) {
-            return;
-        }
-        // diameter = 2 × (外接球心 - base)，用相对向量作球内测试，避免超四面体半径引起的消减。
-        Vec3 diameter = cross.scale(u.lengthSqr())
-            .add(w.cross(u).scale(v.lengthSqr()))
-            .add(u.cross(v).scale(w.lengthSqr()))
-            .scale(1 / determinant);
-        tetrahedra.add(new DelaunayTetrahedron(a, b, c, d, base, diameter));
     }
 }

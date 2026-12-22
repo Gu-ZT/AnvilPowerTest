@@ -15,6 +15,7 @@ import java.util.function.UnaryOperator;
 
 /// 凸多边形和显式线段。球面片、经纬线和裁剪平面使用同一套顶点。
 record RangeMesh(List<List<Vec3>> faces, List<LineSegment> edges) {
+    static final RangeMesh EMPTY = new RangeMesh(List.of(), List.of());
     static final RangeMesh BOX = box();
     static final RangeMesh SPHERE = sphere(32, 16);
 
