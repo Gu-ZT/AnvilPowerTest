@@ -8,6 +8,7 @@ import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
@@ -93,11 +94,17 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
         this.attach();
     }
 
+    /// 只查客户端区块缓存，不请求加载；ClientLevel.hasChunk 在该版本始终为 true。
+    public boolean inClientCache() {
+        return !this.isRemoved() && this.level != null && this.level.isClientSide() && this.level.getChunkSource().hasChunk(
+            SectionPos.blockToSectionCoord(this.worldPosition.getX()), SectionPos.blockToSectionCoord(this.worldPosition.getZ()));
+    }
+
     void attach() {
         if (this.level instanceof ServerLevel server && this.port == null) {
             AnvilPowerTest.wiring.accept(1, () -> this.port = server.getData(AnvilPowerTest.NETWORK)
                 .connect(this.range, this.power(), PowerNetworkListener.display(this::onGridChanged)));
-        } else if (this.level != null && this.level.isClientSide() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
+        } else if (this.level != null && this.inClientCache() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
             this.level.getData(AnvilPowerTest.SOURCES).add(this);
         }
     }

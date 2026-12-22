@@ -371,7 +371,7 @@ public final class GameScale {
         PowerRangeRenderEvents.showRanges = mode.equals("full") || mode.equals("shell");
         var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
         tracked = sources.size();
-        GridState grid = expected;
+        final GridState grid = expected;
         displayedGrid = 0;
         mismatches = 0;
         visible = 0;
@@ -383,7 +383,8 @@ public final class GameScale {
                     if (displayedGrid == 0) {
                         displayedGrid = view.gridId();
                     }
-                    if (view.gridId() == 0 || view.gridId() != displayedGrid || view.deficit() || view.lit()) {
+                    if (view.gridId() != displayedGrid || view.deficit() || view.lit()
+                        || (view.gridId() == 0 && !ChunkProbe.CONTROL)) {
                         displayedGrid = -1;
                     }
                 } else if (view.gridId() != grid.id() || view.deficit() != (grid.balance() < 0) || view.lit()) {

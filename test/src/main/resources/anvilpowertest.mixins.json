@@ -4,5 +4,6 @@
   "package": "dev.anvilcraft.powertest.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": ["BlockUnloadMixin", "ChunkStatusMixin", "EntityUnloadMixin"],
+  "client": ["ClientChunkCacheMixin"],
   "injectors": {"defaultRequire": 1}
 }

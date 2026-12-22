@@ -30,9 +30,11 @@ const rows = stages.map(s => {
     const subpasses = f.map(x => x.oit_passes).sort((a,b) => a - b);
     const stageMatches = s.oit === undefined ? f.every(x => x.oit_passes === undefined) :
         ['true', 'false'].includes(s.oit) && f.every(x => x.oit_passes === passes);
-    const views = f[0].view_mismatches === undefined ? '' : f.reduce((n, x) => n + x.view_mismatches, 0);
-    const valid = (views === '' || views === 0) && stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
-        x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
+    const checkViews = (shell || lines) && f[0].view_mismatches !== undefined;
+    const views = checkViews ? f.reduce((n, x) => n + x.view_mismatches, 0) : '';
+    const valid = stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
+        (!checkViews || x.view_mismatches === 0) && x.tracked === s.n &&
+        x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
         x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
         x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
     const frame = times(f, 'frame_ns'), tick = times(t, 'tick_ns');

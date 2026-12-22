@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /// Drive actual chunk unload and reload by leaving the tracking area. Control keeps the same hosts, but skips wiring.
 final class ChunkProbe {
     static final boolean ENABLED = "chunks".equals(System.getProperty("power.suite"));
-    private static final boolean CONTROL = Boolean.getBoolean("power.control");
+    static final boolean CONTROL = Boolean.getBoolean("power.control");
     private static final AtomicLong FRAME = new AtomicLong();
     private static volatile long displayedGrid;
     private static volatile int tracked;
@@ -119,12 +119,16 @@ final class ChunkProbe {
             + " surfaces=" + surfaces + " edges=" + edges + " detached=" + unloaded + " attached=" + loaded + " wire=" + peak / 1e6
             + " tick=" + peakTick / 1e6 + " frame=" + peakFrame / 1e6 + " serverGrid=" + serverGrid + " clientGrid=" + displayedGrid);
         out.flush();
+        if (phase == 1 && (size != 0 || moving != 0 || tracked != 0 || surfaces != 0 || edges != 0 || (!CONTROL && unloaded != 2048))) {
+            throw new IllegalStateException("Old grid or client range sources survived teleport");
+        }
         if (!CONTROL && phase != 1 && (grids.size() != 1 || serverGrid != displayedGrid)) {
             throw new IllegalStateException("Mismatched server grid and displayed grid");
         }
         if (phase == 2) {
             out.close();
-            if (tracked != 2048 || (!CONTROL && (moving != 512 || size != 2048 || surfaces != 2048 || edges == 0))) {
+            if (loaded != 2048 || tracked != 2048
+                || (!CONTROL && (moving != 512 || size != 2048 || surfaces != 2048 || edges == 0))) {
                 throw new IllegalStateException("Grid not fully restored after returning");
             }
             return true;
