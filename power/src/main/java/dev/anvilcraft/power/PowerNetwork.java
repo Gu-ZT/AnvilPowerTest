@@ -6,7 +6,6 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -86,13 +85,14 @@ public final class PowerNetwork {
                 }
             }
         });
-        // 旧分量内的边只扫描一次，不在密集图上反复从长邻接表中删除各个端点。
+        // 整个分量同时移出时可以丢弃两侧邻接表，否则只解绑变动端口的旧边。
         for (PowerGrid grid : grids) {
+            boolean whole = grid.members.stream().allMatch(member -> member.reindex);
             for (PowerPort member : grid.members) {
-                if (member.reindex) {
-                    member.neighbors.clear();
-                } else {
-                    member.neighbors.removeIf(other -> other.reindex);
+                if (whole) {
+                    member.neighbors.forgetAll();
+                } else if (member.reindex) {
+                    member.unlink();
                 }
             }
         }
@@ -210,7 +210,7 @@ public final class PowerNetwork {
         this.index.remove(port.range(), port);
         grid.remove(port);
         boolean connected = port.canRemove();
-        port.replaceNeighbors(List.of());
+        port.unlink();
         port.assign(PowerGrid.DETACHED, this.notifications);
         if (!grid.members.isEmpty()) {
             if (connected) {

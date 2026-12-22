@@ -61,8 +61,7 @@ final class RangeIndex {
         for (int i = 0; i < this.candidates.size(); i++) {
             PowerPort other = this.candidates.get(i);
             if (range.intersects(other.range())) {
-                port.neighbors.add(other);
-                other.neighbors.add(port);
+                AdjacentPorts.link(port, other);
             }
         }
         this.candidates.clear();

@@ -2,7 +2,6 @@ package dev.anvilcraft.power;
 
 import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
@@ -14,7 +13,7 @@ public final class PowerPort implements AutoCloseable {
     private final PowerNetwork network;
     private final long id;
     private final PowerNetworkListener listener;
-    final List<PowerPort> neighbors = new ArrayList<>();
+    final AdjacentPorts neighbors = new AdjacentPorts();
     boolean pendingSearch;
     boolean reindex;
     private boolean adjacent;
@@ -146,55 +145,78 @@ public final class PowerPort implements AutoCloseable {
 
     // 仅在一次同步更新内使用两个标记。删去的每条边若仍有一个公共邻居，就有替代路径。
     boolean replaceNeighbors(List<PowerPort> next) {
-        for (PowerPort other : this.neighbors) {
-            other.adjacent = true;
-        }
         for (PowerPort other : next) {
             other.touching = true;
         }
         boolean connected = true;
-        for (PowerPort other : this.neighbors) {
-            if (!other.touching) {
-                other.neighbors.remove(this);
-                other.adjacent = false;
+        for (int i = this.neighbors.size() - 1; i >= 0; i--) {
+            PowerPort other = this.neighbors.get(i);
+            if (other.touching) {
+                other.adjacent = true;
+            } else {
+                this.neighbors.cut(i);
                 if (connected && !other.hasWitness()) {
                     connected = false;
                 }
             }
         }
-        this.neighbors.clear();
         for (PowerPort other : next) {
             if (!other.adjacent) {
-                other.neighbors.add(this);
+                AdjacentPorts.link(this, other);
             }
-            this.neighbors.add(other);
             other.touching = false;
             other.adjacent = false;
         }
         return connected;
     }
 
-    // 只走从同一个邻居可达的两跳；不确定时交给完整搜索，绝不据此判定断网。
+    // 从最近邻的星形子图向外扩张。只沿确实存在、且不经过待移除端口的边作证。
+    // 任意选择第一个邻居会频繁把密集网格的另一侧误判为需要完整搜索。
     boolean canRemove() {
         if (this.neighbors.size() < 2) {
             return true;
         }
         PowerPort first = this.neighbors.getFirst();
+        double distance = first.position().distanceToSqr(this.position());
+        for (PowerPort other : this.neighbors) {
+            double d = other.position().distanceToSqr(this.position());
+            if (d < distance) {
+                distance = d;
+                first = other;
+            }
+        }
         for (PowerPort port : first.neighbors) {
             port.touching = true;
         }
+        first.touching = true;
         this.touching = false;
-        boolean connected = true;
-        for (PowerPort other : this.neighbors) {
-            if (other != first && !other.touching && !other.hasWitness()) {
-                connected = false;
-                break;
+        int remaining = this.neighbors.size();
+        int previous;
+        do {
+            previous = remaining;
+            remaining = 0;
+            for (PowerPort other : this.neighbors) {
+                if (!other.touching) {
+                    other.touching = other.hasWitness();
+                    if (!other.touching) {
+                        remaining++;
+                    }
+                }
             }
+        } while (remaining != 0 && remaining < previous);
+        for (PowerPort other : this.neighbors) {
+            other.touching = false;
         }
         for (PowerPort port : first.neighbors) {
             port.touching = false;
         }
-        return connected;
+        return remaining == 0;
+    }
+
+    void unlink() {
+        while (!this.neighbors.isEmpty()) {
+            this.neighbors.cut(this.neighbors.size() - 1);
+        }
     }
 
     private boolean hasWitness() {

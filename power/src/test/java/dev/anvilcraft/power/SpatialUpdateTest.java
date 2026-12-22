@@ -47,6 +47,36 @@ class SpatialUpdateTest {
         }
     }
 
+    @Test
+    void reverseSlotsSurviveMixedMovesPartialUnloadsAndBridgeRemoval() {
+        final var network = new PowerNetwork();
+        final var random = new Random(90);
+        List<PowerPort> ports = new ArrayList<>();
+        for (int i = 0; i < 160; i++) {
+            ports.add(network.connect(new Sphere(new Vec3(i % 16, 0, i / 16), 3.1), Power.IDLE, (port, before, after) -> {}));
+        }
+        for (int step = 0; step < 35; step++) {
+            network.batch(batch -> {
+                for (int j = 0; j < 8; j++) {
+                    var port = ports.get(random.nextInt(ports.size()));
+                    batch.moveTo(port, new Vec3(random.nextDouble() * 24, 0, random.nextDouble() * 15));
+                }
+                for (int j = 0; j < 2; j++) {
+                    batch.disconnect(ports.remove(random.nextInt(ports.size())));
+                }
+            });
+            ports.remove(random.nextInt(ports.size())).close();
+            checkComponents(ports);
+            for (var a : ports) {
+                var actual = new HashSet<>(a.neighbors);
+                assertEquals(actual.size(), a.neighbors.size());
+                for (var b : ports) {
+                    assertEquals(a != b && a.range().intersects(b.range()), actual.contains(b));
+                }
+            }
+        }
+    }
+
     private static PowerRange shape(Random random) {
         Vec3 center = new Vec3(random.nextInt(-80, 80), random.nextInt(-12, 12), random.nextInt(-80, 80));
         if (random.nextBoolean()) {
