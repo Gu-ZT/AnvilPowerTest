@@ -2,10 +2,10 @@ package dev.anvilcraft.power;
 
 import net.minecraft.world.phys.Vec3;
 
-import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
-import java.util.Set;
 
 /// 通过 [PowerNetwork#connect] 创建的元件端口。移动或换网不改变端口身份。
 ///
@@ -14,7 +14,9 @@ public final class PowerPort implements AutoCloseable {
     private final PowerNetwork network;
     private final long id;
     private final PowerNetworkListener listener;
-    private Set<PowerPort> neighbors = new LinkedHashSet<>();
+    final List<PowerPort> neighbors = new ArrayList<>();
+    private boolean adjacent;
+    private boolean touching;
     private PowerGrid grid = PowerGrid.DETACHED;
     private PowerRange range;
     private Power power;
@@ -59,7 +61,7 @@ public final class PowerPort implements AutoCloseable {
     ///
     /// @return 当前电网的最新快照，端口关闭后为 [GridState#DISCONNECTED]
     public GridState state() {
-        return this.grid.state();
+        return this.grid.state;
     }
 
     /// 平移范围，保持形状、朝向和功率不变。
@@ -109,29 +111,88 @@ public final class PowerPort implements AutoCloseable {
         }
     }
 
-    Set<PowerPort> members() {
-        return this.grid.members();
+    PowerGrid grid() {
+        return this.grid;
     }
 
-    Set<PowerPort> neighbors() {
-        return this.neighbors;
+    boolean displayOnly() {
+        return this.listener instanceof DisplayListener;
     }
 
-    void replaceNeighbors(Set<PowerPort> neighbors) {
-        for (PowerPort previous : this.neighbors) {
-            previous.neighbors.remove(this);
+    // 仅在一次同步更新内使用两个标记。删去的每条边若仍有一个公共邻居，就有替代路径。
+    boolean replaceNeighbors(List<PowerPort> next) {
+        for (PowerPort other : this.neighbors) {
+            other.adjacent = true;
         }
-        this.neighbors = neighbors;
-        for (PowerPort neighbor : neighbors) {
-            neighbor.neighbors.add(this);
+        for (PowerPort other : next) {
+            other.touching = true;
         }
+        boolean connected = true;
+        for (PowerPort other : this.neighbors) {
+            if (!other.touching) {
+                other.neighbors.remove(this);
+                other.adjacent = false;
+                if (connected && !other.hasWitness()) {
+                    connected = false;
+                }
+            }
+        }
+        this.neighbors.clear();
+        for (PowerPort other : next) {
+            if (!other.adjacent) {
+                other.neighbors.add(this);
+            }
+            this.neighbors.add(other);
+            other.touching = false;
+            other.adjacent = false;
+        }
+        return connected;
+    }
+
+    // 只走从同一个邻居可达的两跳；不确定时交给完整搜索，绝不据此判定断网。
+    boolean canRemove() {
+        if (this.neighbors.size() < 2) {
+            return true;
+        }
+        PowerPort first = this.neighbors.getFirst();
+        for (PowerPort port : first.neighbors) {
+            port.touching = true;
+        }
+        this.touching = false;
+        boolean connected = true;
+        for (PowerPort other : this.neighbors) {
+            if (other != first && !other.touching && !other.hasWitness()) {
+                connected = false;
+                break;
+            }
+        }
+        for (PowerPort port : first.neighbors) {
+            port.touching = false;
+        }
+        return connected;
+    }
+
+    private boolean hasWitness() {
+        for (PowerPort neighbor : this.neighbors) {
+            if (neighbor.touching) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void assign(PowerGrid grid, Queue<Runnable> notifications) {
         GridState before = this.state();
         this.grid = grid;
-        if (!before.equals(grid.state())) {
-            notifications.add(() -> this.listener.onGridChanged(this, before, grid.state()));
+        GridState after = grid.state;
+        if (!before.equals(after)) {
+            this.notifyChange(before, after, notifications);
+        }
+    }
+
+    void notifyChange(GridState before, GridState after, Queue<Runnable> notifications) {
+        if (!this.displayOnly() || PowerGrid.displayChanged(before, after)) {
+            notifications.add(() -> this.listener.onGridChanged(this, before, after));
         }
     }
 }

@@ -4,6 +4,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /// 一个服务端世界的电网集合。所有操作都在世界线程完成，元件在自身的游戏刻中执行工作。
@@ -27,7 +28,8 @@ public final class PowerNetwork {
     public PowerPort connect(PowerRange range, Power power, PowerNetworkListener listener) {
         PowerPort port = new PowerPort(this, this.nextId++, range, power, listener);
         this.index.add(port);
-        this.rewire(port, this.index.neighbors(port), false);
+        this.index.refresh(port);
+        this.join(port, Power.IDLE);
         this.dispatch();
         return port;
     }
@@ -43,11 +45,23 @@ public final class PowerNetwork {
     void onPortUpdated(PowerPort port, PowerRange previousRange, Power previousPower) {
         if (!port.range().equals(previousRange)) {
             this.index.move(port, previousRange);
-            Set<PowerPort> neighbors = this.index.neighbors(port);
-            if (!neighbors.equals(port.neighbors())) {
-                this.rewire(port, neighbors, false);
+            if (!this.index.refresh(port)) {
+                Set<PowerPort> affected = new LinkedHashSet<>(port.grid().members);
+                for (PowerPort neighbor : port.neighbors) {
+                    if (!affected.contains(neighbor)) {
+                        affected.addAll(neighbor.grid().members);
+                    }
+                }
+                this.rebuild(affected);
                 this.dispatch();
                 return;
+            }
+            for (PowerPort other : port.neighbors) {
+                if (other.grid() != port.grid()) {
+                    this.join(port, previousPower);
+                    this.dispatch();
+                    return;
+                }
             }
         }
         Power power = port.power();
@@ -55,39 +69,84 @@ public final class PowerNetwork {
             GridState state = port.state();
             long generation = state.generation() - previousPower.generation() + power.generation();
             long demand = state.demand() - previousPower.demand() + power.demand();
-            this.publish(port.members(), new GridState(state.id(), state.size(), generation, demand));
+            port.grid().publish(new GridState(state.id(), state.size(), generation, demand), this.notifications);
             this.dispatch();
         }
     }
 
+    // 此路径已证明原分量不拆分。保留最大的成员集合，只改写较小分量的端口指针。
+    private void join(PowerPort port, Power previous) {
+        Set<PowerGrid> grids = new LinkedHashSet<>();
+        boolean adding = port.grid() == PowerGrid.DETACHED;
+        if (!adding) {
+            grids.add(port.grid());
+        }
+        for (PowerPort other : port.neighbors) {
+            grids.add(other.grid());
+        }
+        long id = port.id();
+        int size = adding ? 1 : 0;
+        long generation = (long) port.power().generation() - previous.generation();
+        long demand = (long) port.power().demand() - previous.demand();
+        PowerGrid target = PowerGrid.DETACHED;
+        for (PowerGrid grid : grids) {
+            id = Math.min(id, grid.state.id());
+            size += grid.state.size();
+            generation += grid.state.generation();
+            demand += grid.state.demand();
+            if (grid.state.size() > target.state.size()) {
+                target = grid;
+            }
+        }
+        GridState next = new GridState(id, size, generation, demand);
+        if (target == PowerGrid.DETACHED) {
+            target = new PowerGrid(next);
+        } else {
+            target.publish(next, this.notifications);
+        }
+        for (PowerGrid grid : grids) {
+            if (grid != target) {
+                for (PowerPort other : grid.members) {
+                    target.add(other, this.notifications);
+                }
+            }
+        }
+        if (adding) {
+            target.add(port, this.notifications);
+        }
+    }
+
     void disconnect(PowerPort port) {
-        this.index.remove(port);
-        this.rewire(port, Set.of(), true);
+        PowerGrid grid = port.grid();
+        this.index.remove(port.range(), port);
+        grid.remove(port);
+        boolean connected = port.canRemove();
+        port.replaceNeighbors(List.of());
+        port.assign(PowerGrid.DETACHED, this.notifications);
+        if (!grid.members.isEmpty()) {
+            if (connected) {
+                GridState old = grid.state;
+                long id = old.id();
+                if (id == port.id()) {
+                    id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
+                }
+                grid.publish(new GridState(id, grid.members.size(), old.generation() - port.power().generation(),
+                    old.demand() - port.power().demand()), this.notifications);
+            } else {
+                this.rebuild(grid.members);
+            }
+        }
         this.dispatch();
     }
 
-    private void rewire(PowerPort port, Set<PowerPort> neighbors, boolean removing) {
-        // 只在原网与新邻居所在的网内拆分、合并。同一电网可能有多个邻居，按网去重。
-        Set<PowerPort> affected = new LinkedHashSet<>(port.members());
-        port.replaceNeighbors(neighbors);
-        for (PowerPort neighbor : neighbors) {
-            if (!affected.contains(neighbor)) {
-                affected.addAll(neighbor.members());
-            }
-        }
-        if (removing) {
-            affected.remove(port);
-            port.assign(PowerGrid.DETACHED, this.notifications);
-        } else {
-            affected.add(port);
-        }
-        while (!affected.isEmpty()) {
-            this.rebuildComponent(affected);
+    private void rebuild(Set<PowerPort> remaining) {
+        while (!remaining.isEmpty()) {
+            this.rebuildComponent(remaining);
         }
     }
 
     private void rebuildComponent(Set<PowerPort> remaining) {
-        Set<PowerPort> members = new LinkedHashSet<>();
+        PowerGrid grid = new PowerGrid(GridState.DISCONNECTED);
         ArrayDeque<PowerPort> queue = new ArrayDeque<>();
         PowerPort first = remaining.iterator().next();
         remaining.remove(first);
@@ -97,23 +156,19 @@ public final class PowerNetwork {
         long demand = 0;
         while (!queue.isEmpty()) {
             PowerPort port = queue.removeFirst();
-            members.add(port);
+            grid.members.add(port);
             id = Math.min(id, port.id());
             generation += port.power().generation();
             demand += port.power().demand();
-            for (PowerPort neighbor : port.neighbors()) {
+            for (PowerPort neighbor : port.neighbors) {
                 if (remaining.remove(neighbor)) {
                     queue.addLast(neighbor);
                 }
             }
         }
-        this.publish(members, new GridState(id, members.size(), generation, demand));
-    }
-
-    private void publish(Set<PowerPort> members, GridState state) {
-        PowerGrid grid = new PowerGrid(members, state);
-        for (PowerPort member : members) {
-            member.assign(grid, this.notifications);
+        grid.state = new GridState(id, grid.members.size(), generation, demand);
+        for (PowerPort member : grid.members) {
+            grid.add(member, this.notifications);
         }
     }
 

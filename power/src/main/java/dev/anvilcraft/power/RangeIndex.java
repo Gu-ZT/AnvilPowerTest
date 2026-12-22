@@ -1,83 +1,83 @@
 package dev.anvilcraft.power;
 
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/// 以 16 格为单元的空间索引。跨越大量单元的范围单独保存，避免为一个大球分配数百万个桶。
+/// 中心分层索引。工作区只在世界线程内使用；交还控制权给监听器前已经完成邻接更新。
 final class RangeIndex {
-    private final Map<RangeCell, Set<PowerPort>> buckets = new HashMap<>();
-    private final Set<PowerPort> largePorts = new LinkedHashSet<>();
-    private final Set<PowerPort> allPorts = new LinkedHashSet<>();
+    private final Map<Double, RangeLayer> layers = new LinkedHashMap<>();
+    private final List<PowerPort> candidates = new ArrayList<>();
+    private final List<PowerPort> hits = new ArrayList<>();
+
+    private static double side(PowerRange range) {
+        double size;
+        if (range instanceof Sphere sphere) {
+            size = 2 * sphere.radius();
+        } else {
+            AABB box = range.bounds();
+            size = Math.max(box.getXsize(), Math.max(box.getYsize(), box.getZsize()));
+        }
+        double power = Math.scalb(1.0, Math.max(2, Math.getExponent(size)));
+        return power >= size ? power : power * 2;
+    }
 
     void add(PowerPort port) {
-        this.allPorts.add(port);
-        this.insertIntoRegion(port, RangeRegion.of(port.range().bounds()));
+        double side = side(port.range());
+        this.layers.computeIfAbsent(side, RangeLayer::new).add(RangeCell.of(port.position(), side), port);
     }
 
     void move(PowerPort port, PowerRange previous) {
-        RangeRegion before = RangeRegion.of(previous.bounds());
-        RangeRegion after = RangeRegion.of(port.range().bounds());
-        if (!before.equals(after)) {
-            this.removeFromRegion(port, before);
-            this.insertIntoRegion(port, after);
+        double side = side(previous);
+        if (side != side(port.range()) || !RangeCell.of(previous.center(), side).equals(RangeCell.of(port.position(), side))) {
+            this.remove(previous, port);
+            this.add(port);
         }
     }
 
-    void remove(PowerPort port) {
-        this.removeFromRegion(port, RangeRegion.of(port.range().bounds()));
-        this.allPorts.remove(port);
-    }
-
-    private void insertIntoRegion(PowerPort port, RangeRegion region) {
-        if (region.isLarge()) {
-            this.largePorts.add(port);
-        } else {
-            region.visit(cell -> this.buckets.computeIfAbsent(cell, ignored -> new LinkedHashSet<>()).add(port));
+    void remove(PowerRange previous, PowerPort port) {
+        double side = side(previous);
+        if (this.layers.get(side).remove(RangeCell.of(previous.center(), side), port)) {
+            this.layers.remove(side);
         }
     }
 
-    private void removeFromRegion(PowerPort port, RangeRegion region) {
-        if (region.isLarge()) {
-            this.largePorts.remove(port);
-        } else {
-            region.visit(cell -> {
-                Set<PowerPort> bucket = this.buckets.get(cell);
-                bucket.remove(port);
-                if (bucket.isEmpty()) {
-                    this.buckets.remove(cell);
-                }
-            });
+    private void collect(AABB bounds) {
+        for (RangeLayer layer : this.layers.values()) {
+            layer.collect(bounds, this.candidates);
         }
     }
 
-    Set<PowerPort> neighbors(PowerPort port) {
-        RangeRegion region = RangeRegion.of(port.range().bounds());
-        Set<PowerPort> candidates = new LinkedHashSet<>();
-        if (region.isLarge()) {
-            candidates.addAll(this.allPorts);
-        } else {
-            candidates.addAll(this.largePorts);
-            region.visit(cell -> candidates.addAll(this.buckets.getOrDefault(cell, Set.of())));
+    boolean refresh(PowerPort port) {
+        PowerRange range = port.range();
+        this.collect(range.bounds());
+        for (int i = 0; i < this.candidates.size(); i++) {
+            PowerPort other = this.candidates.get(i);
+            if (other != port && range.intersects(other.range())) {
+                this.hits.add(other);
+            }
         }
-        candidates.remove(port);
-        candidates.removeIf(other -> !port.range().intersects(other.range()));
-        return candidates;
+        this.candidates.clear();
+        boolean connected = port.replaceNeighbors(this.hits);
+        this.hits.clear();
+        return connected;
     }
 
     Set<GridState> at(Vec3 point) {
-        Set<PowerPort> candidates = new HashSet<>(this.largePorts);
-        candidates.addAll(this.buckets.getOrDefault(RangeCell.of(point.x, point.y, point.z), Set.of()));
+        this.collect(new AABB(point, point));
         Set<GridState> result = new HashSet<>();
-        for (PowerPort port : candidates) {
+        for (PowerPort port : this.candidates) {
             if (port.range().contains(point)) {
                 result.add(port.state());
             }
         }
+        this.candidates.clear();
         return Set.copyOf(result);
     }
 }

@@ -3,6 +3,7 @@ package dev.anvilcraft.powertest;
 import dev.anvilcraft.power.GridState;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.Power;
+import dev.anvilcraft.power.PowerNetworkListener;
 import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
@@ -84,7 +85,8 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     public void onLoad() {
         super.onLoad();
         if (this.level instanceof ServerLevel server && this.port == null) {
-            this.port = server.getData(AnvilPowerTest.NETWORK).connect(this.range, this.power(), this::onGridChanged);
+            this.port = server.getData(AnvilPowerTest.NETWORK).connect(this.range, this.power(),
+                PowerNetworkListener.display(this::onGridChanged));
         } else if (this.level != null && this.level.isClientSide() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
             this.level.getData(AnvilPowerTest.SOURCES).add(this);
         }

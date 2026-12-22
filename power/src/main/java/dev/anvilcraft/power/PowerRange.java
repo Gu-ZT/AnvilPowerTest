@@ -34,6 +34,9 @@ public sealed interface PowerRange permits OrientedBox, Sphere {
     /// @param other 要比较的另一个范围
     /// @return 两个范围的内部重叠时为 `true`
     default boolean intersects(PowerRange other) {
+        if (this instanceof Sphere sphere && other instanceof Sphere ball) {
+            return sphere.overlaps(ball);
+        }
         if (!this.bounds().intersects(other.bounds())) {
             return false;
         }

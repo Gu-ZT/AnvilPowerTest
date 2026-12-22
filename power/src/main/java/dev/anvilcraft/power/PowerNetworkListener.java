@@ -9,4 +9,12 @@ public interface PowerNetworkListener {
     /// @param before 变更前的快照，首次接入时为 [GridState#DISCONNECTED]
     /// @param after 此次变更产生的快照，断开后为 [GridState#DISCONNECTED]
     void onGridChanged(PowerPort port, GridState before, GridState after);
+
+    /// 只订阅电网编号、供电是否充足、是否有发电的变化，适用于仅刷新设备外观的宿主。
+    ///
+    /// @param listener 接收相邻两次结算的前后快照
+    /// @return 传给 [PowerNetwork#connect] 的精简订阅
+    static PowerNetworkListener display(PowerNetworkListener listener) {
+        return new DisplayListener(java.util.Objects.requireNonNull(listener));
+    }
 }

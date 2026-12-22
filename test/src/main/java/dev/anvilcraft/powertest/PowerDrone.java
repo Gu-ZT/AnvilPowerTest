@@ -1,6 +1,7 @@
 package dev.anvilcraft.powertest;
 
 import dev.anvilcraft.power.Power;
+import dev.anvilcraft.power.PowerNetworkListener;
 import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -61,11 +62,11 @@ public final class PowerDrone extends Entity implements RangeSource {
         if (this.level() instanceof ServerLevel server && this.port == null) {
             Sphere range = new Sphere(this.getBoundingBox().getCenter(), radius);
             Power power = this.isRelay() ? Power.IDLE : new Power(8, 0);
-            this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, (source, before, after) -> {
+            this.port = server.getData(AnvilPowerTest.NETWORK).connect(range, power, PowerNetworkListener.display((source, before, after) -> {
                 if (after.size() > 0) {
                     this.publish(after, after.generation() > 0 && after.working(), 0);
                 }
-            });
+            }));
         } else if (this.level().isClientSide()) {
             this.level().getData(AnvilPowerTest.SOURCES).add(this);
         }

@@ -1,10 +1,14 @@
 package dev.anvilcraft.power;
 
-/// 空间索引的单元坐标，负坐标同样向下取整。
-record RangeCell(int x, int y, int z) {
-    private static final int SIDE = 16;
+import net.minecraft.world.phys.Vec3;
 
-    static RangeCell of(double x, double y, double z) {
-        return new RangeCell((int) Math.floor(x / SIDE), (int) Math.floor(y / SIDE), (int) Math.floor(z / SIDE));
+/// 分层索引中存放中心的唯一单元。极端坐标饱和到两端，后续仍做精确相交测试。
+record RangeCell(int x, int y, int z) {
+    static RangeCell of(Vec3 center, double side) {
+        return new RangeCell(cell(center.x, side), cell(center.y, side), cell(center.z, side));
+    }
+
+    static int cell(double coordinate, double side) {
+        return (int) Math.floor(coordinate / side);
     }
 }
