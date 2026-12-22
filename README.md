@@ -108,6 +108,10 @@ port.close();
 
 实验没有直接移植旧储能调度、无限电力、多个充电器的剩余功率分配、全网 HUD 或旧同步包。多个储能设备不能各自把同一份余量全部记入库存；迁移时应先约定分配和预留规则，再由设备按自己的游戏刻记账。
 
+## 性能
+
+[性能报告与复测说明](docs/perf/README.md)收录游戏实测、独立电网库压测与瓶颈分析。
+
 ## 验证
 
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。

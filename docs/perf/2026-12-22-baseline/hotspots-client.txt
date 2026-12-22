@@ -1,0 +1,19 @@
+main samples=576 with power stack=570   filter=PowerRangeRenderer.extract
+PowerRangeRenderer.extract                      570 100.0%   last power frame   0.0%
+PowerRangeRenderer.lambda$extract$0             568  99.6%   last power frame   0.2%
+GridRenderCache.extract                         560  98.2%   last power frame   0.0%
+MeshUnion.build                                 556  97.5%   last power frame   0.0%
+MeshUnion.rebuild                               556  97.5%   last power frame   0.4%
+MeshUnion.resolvePart                           547  96.0%   last power frame   0.2%
+MeshClipper.clip                                546  95.8%   last power frame   2.3%
+MeshClipper.subtract                            482  84.6%   last power frame  76.1%
+MeshClipper.clipLine                             58  10.2%   last power frame  10.2%
+MeshClipper.clipPolygon                          39   6.8%   last power frame   6.8%
+GridRenderCache.<init>                            7   1.2%   last power frame   0.0%
+PowerRangeRenderer.color                          7   1.2%   last power frame   1.2%
+MeshUnion.resolveSolid                            7   1.2%   last power frame   0.0%
+RangeSolid.<init>                                 6   1.1%   last power frame   0.4%
+RangeMesh.of                                      3   0.5%   last power frame   0.0%
+RangeMesh.transform                               3   0.5%   last power frame   0.4%
+MeshClipper.liesOnPlane                           2   0.4%   last power frame   0.2%
+DelaunayTriangulator.triangulate                  2   0.4%   last power frame   0.0%

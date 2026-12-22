@@ -1,0 +1,19 @@
+main samples=853 with power stack=672   filter=PowerPort.moveTo
+PowerPort.moveTo                                672 100.0%   last power frame   0.0%
+PowerNetwork.onPortUpdated                      672 100.0%   last power frame   0.1%
+PowerPort.update                                672 100.0%   last power frame   0.0%
+PowerNetwork.rewire                             370  55.1%   last power frame   0.1%
+PowerNetwork.rebuildComponent                   364  54.2%   last power frame  54.0%
+RangeIndex.neighbors                            299  44.5%   last power frame   3.1%
+RangeRegion.visit                               278  41.4%   last power frame   0.0%
+RangeIndex.lambda$neighbors$0                   277  41.2%   last power frame  41.2%
+PowerPort.replaceNeighbors                        5   0.7%   last power frame   0.7%
+RangeIndex.move                                   2   0.3%   last power frame   0.0%
+RangeIndex.insertIntoRegion                       1   0.1%   last power frame   0.0%
+RangeIndex.lambda$insertIntoRegion$0              1   0.1%   last power frame   0.1%
+PowerPort.assign                                  1   0.1%   last power frame   0.0%
+RangeRegion.equals                                1   0.1%   last power frame   0.0%
+PowerNetwork.publish                              1   0.1%   last power frame   0.0%
+RangeIndex.lambda$neighbors$1                     1   0.1%   last power frame   0.1%
+RangeCell.equals                                  1   0.1%   last power frame   0.1%
+GridState.equals                                  1   0.1%   last power frame   0.1%
