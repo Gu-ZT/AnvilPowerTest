@@ -17,6 +17,8 @@ AnvilPowerTest **0.2.0** 是面向 **Minecraft 26.4.1** 的电网实验项目。
 
 将 `JAVA_HOME` 指向 JDK 25，在仓库根目录执行 `./gradlew.bat :test:runClient`（Linux/macOS 用 `./gradlew :test:runClient`）。客户端使用 `test/run-26.4.1/`，不会打开旧版 `test/run/` 下的存档。
 
+需要远距离查看电网时，可在旁观模式使用 `/power_survey 1200 272 0`（与 `/tp` 相同的命令权限，限自身和当前维度）。[巡检命令](test/src/main/java/dev/anvilcraft/powertest/SurveyCommand.java) 在目标及相邻区块就绪后才传送；等待期间仍可操作，重复请求替换目的地，离开旁观模式或等待 100 刻后取消。不修改原版 `/tp`。
+
 在允许命令的创造模式世界里，任选一种方式开始：
 
 - `/function anvilpowertest:kit`：领取七种测试物品，含 16 个连线中继器，也可从红石物品栏中获取。

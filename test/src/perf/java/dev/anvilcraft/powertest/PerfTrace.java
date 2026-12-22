@@ -42,7 +42,20 @@ public enum PerfTrace {
 
     public void end() {
         if (ENABLED && --this.depth == 0) {
-            this.total += System.nanoTime() - this.start;
+            long elapsed = System.nanoTime() - this.start;
+            this.total += elapsed;
+            if (this == WAIT && elapsed >= 10_000_000 && previous != 0) {
+                // 只在诊断长等待结束后取栈；不能把处理任务的 managedBlock 全算成读盘。
+                StringBuilder callers = new StringBuilder();
+                for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                    String name = frame.getClassName();
+                    if (name.startsWith("net.minecraft.") && !frame.getMethodName().contains("$")) {
+                        callers.append(' ').append(name.substring(name.lastIndexOf('.') + 1)).append('.')
+                            .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+                    }
+                }
+                System.out.println("PERF WAIT ms=" + elapsed / 1e6 + callers);
+            }
             this.calls++;
         }
     }

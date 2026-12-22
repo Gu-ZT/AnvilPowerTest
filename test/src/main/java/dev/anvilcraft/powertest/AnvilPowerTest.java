@@ -7,6 +7,7 @@ import dev.anvilcraft.lib.v2.registrum.util.entry.EntityEntry;
 import dev.anvilcraft.lib.v2.registrum.util.entry.data.AttachmentEntry;
 import dev.anvilcraft.power.PowerNetwork;
 import dev.anvilcraft.powertest.client.PowerDroneRenderer;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -14,6 +15,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 
 import java.util.LinkedHashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -35,7 +37,10 @@ public final class AnvilPowerTest {
     static final EntityEntry<PowerDrone> RELAY_DRONE = drone("relay_drone");
     static final EntityEntry<PowerDrone> LINK_RELAY_DRONE = drone("link_relay_drone");
 
-    // 三种附件都不写入存档：服务端拓扑、跟踪者收到的显示数据、当前客户端世界内的范围源。
+    // 附件都不写入存档：巡检请求与起始刻、服务端拓扑、跟踪者收到的显示数据、当前客户端世界内的范围源。
+    static final AttachmentEntry<Optional<SurveyCommand>> SURVEY_REQUEST = REGISTRUM
+        .<Optional<SurveyCommand>>attachment("survey_request", Optional::empty).register();
+    static final AttachmentEntry<Integer> SURVEY_START = REGISTRUM.attachment("survey_start", () -> 0).register();
     static final AttachmentEntry<PowerNetwork> NETWORK = REGISTRUM.attachment("network", PowerNetwork::new).register();
     static final AttachmentEntry<GridAttachment> GRID_VIEW = REGISTRUM
         .attachment("grid_view", () -> new GridAttachment(GridView.EMPTY))
@@ -47,6 +52,7 @@ public final class AnvilPowerTest {
         REGISTRUM.item("drone_launcher", props -> new DroneLauncher(props, DRONE)).register();
         REGISTRUM.item("relay_drone_launcher", props -> new DroneLauncher(props, RELAY_DRONE)).register();
         REGISTRUM.item("link_relay_drone_launcher", props -> new DroneLauncher(props, LINK_RELAY_DRONE)).register();
+        REGISTRUM.simple("survey", Registries.TICKET_TYPE, () -> SurveyDestination.SURVEY);
         PowerGameTests.register(REGISTRUM, bus);
     }
 

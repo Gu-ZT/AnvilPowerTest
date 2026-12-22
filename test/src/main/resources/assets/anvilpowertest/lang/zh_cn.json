@@ -1,4 +1,7 @@
 {
+  "message.anvilpowertest.survey.spectator": "仅可在本维度以旁观模式巡检。",
+  "message.anvilpowertest.survey.loading": "正在加载巡检落点…",
+  "message.anvilpowertest.survey.cancelled": "巡检传送已取消或超时。",
   "block.anvilpowertest.generator": "旋转发电机",
   "block.anvilpowertest.relay": "球形中继器",
   "block.anvilpowertest.link_relay": "连线中继器",

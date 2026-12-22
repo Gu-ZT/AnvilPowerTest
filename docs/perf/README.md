@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第五阶段](2026-12-23-phase5/README.md) | 传送取栈、巡检落点与卸载预算；单层和双层往返、等待与卡顿分别计时 |
 | [2026-12-23 · 第四阶段](2026-12-23-phase4/README.md) | 帧内分段对照、跨帧外壳候选缓存与密集球网平移差分；正式六轮、OIT 和真实区块往返 |
 | [2026-12-23 · 第三阶段](2026-12-23-phase3/README.md) | 批量建图、显示附件与客户端区块缓存，分段定位自动存档及远距离传送长刻 |
 | [2026-12-22 · 第二阶段](2026-12-22-phase2/README.md) | 混合范围 OIT、紧凑空间桶和剖分复用；全效果六轮、首次连线、区块往返和独立库复测 |
@@ -68,6 +69,8 @@ node test/src/perf/trace.cjs test/build/perf/run chunks
 
 - `baseline` 重放原始 15 组的规模、间距、时长与显示组合。`mixed` 使用关闭发电的旋转盒、一个额外的负载灯和运动球，`reload=true` 在前两个非空场景之间重新载入资源。`'-Pperf.oit=true'` 另开改进透明度；查看日志 `PERF DRAW` 核对实际通道。第二阶段起，每帧核对实际执行的不同 OIT 阶段数（开启为 3，普通为 0），外壳数取各阶段最小值。旧原始记录没有子通道信息，报告对应字段留空。
 - `chunks` 仅用于生命周期诊断，读取 **`run/chunks.csv` 与日志 `PERF CHUNK` / `PERF SAVE`**，不要使用稳态 `perfReport`。`layers` 取 1 或 2。玩家离开 1,200 格再返回，`phase=0/1/2` 分别为原地、离开、返回。`control=true` 在相同测试宿主上跳过实际接线，不是正常游戏功能。`wire_ms` 是两次服务端 Post 事件之间接线/断线的总耗时，可能包括刻间任务；`tick_ms` 是游戏记录的本刻耗时，二者不能相减。`batches` 统计该区间实际调用次数，`max_batch_size` 指耗时最长一次涉及的端口数，`max_batch_ms` 与 `max_batch_end_uptime_ms` 是它的墙钟耗时和结束时的 JVM 运行时间。`wire_cpu_ms` 是各调用的线程 CPU 时间之和，受系统计时精度影响。
+- `chunks` 默认 `-Pperf.travel=direct` 保留同步传送；`'-Pperf.travel=prepared'` 使用测试宿主的 3×3 就绪检查和巡检卸载预算。`PERF TRAVEL` 的 `elapsed` 是等待刻数，`total` 是请求至传送返回的总毫秒数，`teleport` 是其中传送调用耗时。`post_ns` 是相邻采样间隔（含刻间任务），`trace=true` 时另在同步取块等待 ≥ 10 ms 后输出 `PERF WAIT` 调用栈。用 `node test/src/perf/trace.cjs test/build/perf/run chunks` 提取分段峰值。
+- 可加 `'-Pperf.latency=g1'` 在本机六核配置下对照测试：初始堆 2,304 MiB，G1 区域 4 MiB，目标停顿 15 ms，游戏后台线程上限 2。仅影响指定的 `runClient` 或 `runPerfClient`，不改默认参数。这不是硬实时保证。
 - `custom` 可配置 `width/depth/layers/pitch/moving/seconds`。`display=full|shell|links|off` 分别代表完整显示、仅外壳、仅连线、关闭电网显示。还可以传 `radius`、`amplitude`、`seed`。场景必须能放下足量受跟踪的运动实体，且能组成单网；超出视野或拆成多网时按无效测试处理。
 
 比较时应同时注明总数、层数、间距、半径、移动数量、相机和显示模式。独立库的批次耗时不是游戏的 MSPT；渲染循环的 FPS 也不是显示器刷新率。

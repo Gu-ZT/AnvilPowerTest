@@ -1,4 +1,7 @@
 {
+  "message.anvilpowertest.survey.spectator": "Survey your current dimension in spectator mode.",
+  "message.anvilpowertest.survey.loading": "Loading survey destination…",
+  "message.anvilpowertest.survey.cancelled": "Survey cancelled or timed out.",
   "block.anvilpowertest.generator": "Rotating Generator",
   "block.anvilpowertest.relay": "Spherical Relay",
   "block.anvilpowertest.link_relay": "Link Relay",

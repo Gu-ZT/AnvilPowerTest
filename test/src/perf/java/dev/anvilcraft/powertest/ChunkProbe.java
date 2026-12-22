@@ -3,6 +3,7 @@ package dev.anvilcraft.powertest;
 import dev.anvilcraft.powertest.client.PowerRangeRenderEvents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class ChunkProbe {
     static final boolean ENABLED = "chunks".equals(System.getProperty("power.suite"));
     static final boolean CONTROL = Boolean.getBoolean("power.control");
+    private static final String TRAVEL = System.getProperty("power.travel", "direct");
     private static final AtomicLong FRAME = new AtomicLong();
     private static volatile long displayedGrid;
     private static volatile int tracked;
@@ -38,13 +40,19 @@ final class ChunkProbe {
     private static long peak;
     private static long peakTick;
     private static long peakFrame;
+    private static @Nullable SurveyDestination destination;
+    private static long requested;
+    private static long previous;
 
     private ChunkProbe() {}
 
     static void begin() throws IOException {
+        if (!Set.of("direct", "prepared").contains(TRAVEL)) {
+            throw new IllegalArgumentException("Unknown travel mode: " + TRAVEL);
+        }
         out = new PrintWriter(Files.newBufferedWriter(Path.of("chunks.csv")));
         out.println("control,phase,elapsed,tick_ms,calls,wire_ms,frame_ms,tracked,surfaces,edges,"
-            + "batches,max_batch_size,max_batch_ms,wire_cpu_ms,max_batch_end_uptime_ms");
+            + "batches,max_batch_size,max_batch_ms,wire_cpu_ms,max_batch_end_uptime_ms,travel,post_ns");
         AnvilPowerTest.wiring = (count, operation) -> {
             calls += count;
             if (!CONTROL) {
@@ -69,6 +77,7 @@ final class ChunkProbe {
     }
 
     static void resetFrames() {
+        previous = System.nanoTime();
         FRAME.set(0);
     }
 
@@ -82,6 +91,9 @@ final class ChunkProbe {
 
     static boolean tick(ServerLevel level, int moving) {
         var server = level.getServer();
+        long now = System.nanoTime();
+        final long interval = now - previous;
+        previous = now;
         if (phase == 0 && elapsed == 90) {
             long start = System.nanoTime();
             boolean saved = server.saveEverything(true, false, false);
@@ -95,7 +107,7 @@ final class ChunkProbe {
         peak = Math.max(peak, work);
         out.println(CONTROL + "," + phase + "," + elapsed + "," + tick / 1e6 + "," + calls + "," + work / 1e6 + "," + frame / 1e6
             + "," + tracked + "," + surfaces + "," + edges + "," + batches + "," + largest + "," + longest / 1e6
-            + "," + cpu / 1e6 + "," + uptime);
+            + "," + cpu / 1e6 + "," + uptime + "," + TRAVEL + "," + interval);
         if (phase == 1) {
             unloaded += calls;
         } else if (phase == 2) {
@@ -109,8 +121,14 @@ final class ChunkProbe {
         largest = 0;
         longest = 0;
         uptime = 0;
+        if (destination != null) {
+            tryTravel(level);
+        }
         if (elapsed < 180) {
             return false;
+        }
+        if (destination != null) {
+            throw new IllegalStateException("Destination unavailable after 180 ticks");
         }
         var grids = level.getData(AnvilPowerTest.NETWORK).at(new Vec3(0.5, 0.5, 0.5));
         int size = grids.stream().mapToInt(grid -> grid.size()).max().orElse(0);
@@ -138,8 +156,26 @@ final class ChunkProbe {
         peakTick = 0;
         peakFrame = 0;
         phase++;
-        var player = server.getPlayerList().getPlayers().getFirst();
-        player.teleportTo(level, phase == 1 ? 1200.5 : 0.5, 272, 0.5, Set.of(), 0, 90, true);
+        requested = System.nanoTime();
+        destination = new SurveyDestination(new Vec3(phase == 1 ? 1200.5 : 0.5, 272, 0.5));
+        tryTravel(level);
         return false;
+    }
+
+    private static void tryTravel(ServerLevel level) {
+        var target = destination;
+        if (target == null || (TRAVEL.equals("prepared") && !target.prepare(level))) {
+            return;
+        }
+        var player = level.getServer().getPlayerList().getPlayers().getFirst();
+        Vec3 pos = target.position();
+        long before = System.nanoTime();
+        if (!player.teleportTo(level, pos.x, pos.y, pos.z, Set.of(), 0, 90, true)) {
+            throw new IllegalStateException("Teleport rejected");
+        }
+        long end = System.nanoTime();
+        destination = null;
+        System.out.println("PERF TRAVEL " + phase + " mode=" + TRAVEL + " elapsed=" + elapsed
+            + " total=" + (end - requested) / 1e6 + " teleport=" + (end - before) / 1e6);
     }
 }

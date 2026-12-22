@@ -46,4 +46,14 @@ neoForge {
 
 jar { from project(':power').sourceSets.main.output }
 
+// Explicit low-latency profile for the six-core test machine. Do not change launcher or server defaults.
+neoForge.runs.configureEach { run ->
+    if (run.name in ['client', 'perfClient'] && project.findProperty('perf.latency') == 'g1') {
+        run.jvmArgument '-Xms2304m'
+        run.jvmArgument '-XX:MaxGCPauseMillis=15'
+        run.jvmArgument '-XX:G1HeapRegionSize=4m'
+        run.systemProperty 'max.bg.threads', '2'
+    }
+}
+
 apply from: 'perf.gradle'

@@ -23,6 +23,7 @@ import java.util.function.Consumer;
 public final class PowerGameTests {
     static void register(Registrum registrum, IEventBus bus) {
         Map<String, Consumer<GameTestHelper>> cases = Map.of(
+            "survey_budget", PowerGameTests::surveyBudget,
             "rotate_and_switch", PowerGameTests::rotateAndSwitch,
             "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
             "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
@@ -41,6 +42,20 @@ public final class PowerGameTests {
                 var function = ResourceKey.create(Registries.TEST_FUNCTION, id);
                 event.registerTest(id, new FunctionGameTestInstance(function, data));
             });
+        });
+    }
+
+    public static void surveyBudget(GameTestHelper test) {
+        var target = new SurveyDestination(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 2, 4))));
+        test.succeedWhen(() -> {
+            test.assertTrue(target.prepare(test.getLevel()), "落点周围区块尚未就绪");
+            var budget = SurveyBudget.wrap(test.getLevel(), () -> false);
+            test.assertTrue(budget instanceof SurveyBudget && !budget.getAsBoolean(), "不能延长引擎给出的空闲时间");
+            var survey = (SurveyBudget) budget;
+            test.assertTrue(survey.minimum(0) == 0 && survey.minimum(10) == 10 && survey.minimum(2000) == 64
+                && survey.minimum(6400) == 200, "巡检期间的强制卸载下限异常");
+            test.assertTrue(!SurveyDestination.SURVEY.doesSimulate() && !SurveyDestination.SURVEY.persist()
+                && SurveyDestination.SURVEY.hasTimeout(), "巡检票不得强制模拟或常驻存档");
         });
     }
 

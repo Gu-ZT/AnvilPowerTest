@@ -45,7 +45,7 @@ neoForge.runs.create('perfClient') {
     systemProperty 'power.trace', trace.toString()
     systemProperty 'power.run', game.absolutePath
     ['suite', 'radius', 'seconds', 'repeats', 'width', 'depth', 'layers', 'pitch', 'moving', 'display',
-        'seed', 'amplitude', 'control', 'reload', 'oit'].each { key ->
+        'seed', 'amplitude', 'control', 'reload', 'oit', 'travel'].each { key ->
         if (project.hasProperty("perf.$key")) systemProperty "power.$key", project.property("perf.$key").toString()
     }
     if (project.hasProperty('perf.jfr')) {
@@ -53,7 +53,9 @@ neoForge.runs.create('perfClient') {
     }
     jvmArgument '-Xlog:gc,safepoint:file=perf-jvm.log:uptime,level,tags'
     jvmArgument '-Xmx3200m'
-    jvmArgument '-Xms768m'
+    if (project.findProperty('perf.latency') != 'g1') {
+        jvmArgument '-Xms768m'
+    }
     programArguments.addAll('--width', '1280', '--height', '720')
 }
 tasks.register('perfCore', JavaExec) {

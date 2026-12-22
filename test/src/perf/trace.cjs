@@ -22,6 +22,8 @@ if (!rows.length || rows.some((r,i) => !Number.isInteger(r.tick) || (i && rows[i
 }
 if (chunks) {
     const samples = read('chunks');
+    if (samples.some(s => s.travel !== undefined && (s.travel !== samples[0].travel ||
+        !['direct', 'prepared'].includes(s.travel) || !(s.post_ns > 0)))) throw Error('Invalid travel samples');
     if (samples.length !== 540 || rows.length !== samples.length) throw Error('Expected three 180-tick chunks phases');
     rows.forEach((r,i) => {
         const s = samples[i];
@@ -53,13 +55,14 @@ const field = chunks ? 'phase' : 'stage';
 for (const id of new Set(rows.map(r => r[field]))) {
     const group = rows.filter(r => r[field] === id);
     const keys = ['tick_ns', 'interval_ns'];
-    if (chunks) keys.push('wire_ms', 'frame_ms');
+    if (chunks) keys.push('wire_ms', 'frame_ms', 'wait_ns');
     for (const key of keys) {
         const peak = group.reduce((a,b) => a[key] >= b[key] ? a : b);
         if (peak[key] > 0) select(peak, 'max_' + key.slice(0, -3));
     }
 }
 const extra = chunks ? ['control', 'phase', 'elapsed', 'wire_ms', 'wire_cpu_ms', 'calls', 'frame_ms', 'tracked', 'surfaces', 'edges'] : [];
+if (chunks && rows[0].travel !== undefined) extra.push('travel');
 const header = ['stage', 'tick', 'reason', 'view_calls', 'rebuild_calls', ...fields.map(k => k.slice(0,-3) + '_ms'), ...extra];
 const data = rows.filter(r => selected.has(r)).map(r => [r.stage, r.tick, selected.get(r).join('+'), r.view_calls, r.rebuild_calls,
     ...fields.map(k => +(r[k] / 1e6).toFixed(4)), ...extra.map(k => r[k])]);
