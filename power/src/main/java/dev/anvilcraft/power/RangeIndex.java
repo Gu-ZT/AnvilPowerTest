@@ -5,6 +5,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,12 +63,7 @@ final class RangeIndex {
     // 返回 true 表示同时证明了全网连通；false 仍需按分量搜索，不代表网络已断开。
     boolean insertBatch(SequencedSet<PowerPort> ports, Set<PowerGrid> affected) {
         if (this.layers.isEmpty() && ports.size() >= 64) {
-            double side = side(ports.getFirst().range());
-            if (sameSphereLayer(ports, side)) {
-                RangeLayer layer = new RangeLayer(side);
-                this.layers.put(side, layer);
-                return layer.buildSpheres(ports, this.hits);
-            }
+            return this.build(ports);
         }
         for (PowerPort port : ports) {
             if (port.reindex) {
@@ -76,6 +72,38 @@ final class RangeIndex {
             }
         }
         return false;
+    }
+
+    private boolean build(SequencedSet<PowerPort> ports) {
+        PowerPort first = ports.getFirst();
+        double side = side(first.range());
+        RangeLayer uniform = null;
+        Map<RangeCell, List<RangeBucket>> nearby = new HashMap<>();
+        if (sameSphereLayer(ports, side)) {
+            uniform = new RangeLayer(side);
+            this.layers.put(side, uniform);
+            uniform.prepareCells(ports);
+        }
+        boolean connected = true;
+        for (PowerPort port : ports) {
+            if (uniform == null) {
+                this.collect(port.range().bounds(), port);
+                this.add(port);
+            } else {
+                uniform.insertSphere(port, nearby, this.hits);
+            }
+            // 除首个端口外，每个新端口都与某个前驱相交，便可归纳证明整批连通。
+            if (port != first && this.hits.isEmpty()) {
+                connected = false;
+            }
+            port.neighbors.stage(this.hits);
+            this.hits.clear();
+        }
+        for (PowerPort port : ports) {
+            port.neighbors.complete(port);
+            port.reindex = false;
+        }
+        return connected;
     }
 
     private static boolean sameSphereLayer(Set<PowerPort> ports, double side) {

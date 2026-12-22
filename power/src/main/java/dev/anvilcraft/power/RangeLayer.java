@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.SequencedSet;
+import java.util.Set;
 
 /// 同一层中所有形状的轴向半径都不超过单元边长的一半。只扩张查询，不重复存储形状。
 final class RangeLayer {
@@ -20,31 +20,18 @@ final class RangeLayer {
 
     // 单层球网：半径均不超过单元边长的一半，中心相隔两格及以上不可能严格相交。
     // 先确定非空桶，再按提交顺序只与之前的端口连边。邻桶列表在本次构建后立即释放。
-    boolean buildSpheres(SequencedSet<PowerPort> ports, List<PowerPort> hits) {
+    void prepareCells(Set<PowerPort> ports) {
         for (PowerPort port : ports) {
             this.cells.computeIfAbsent(RangeCell.of(port.position(), this.side), ignored -> new RangeBucket());
         }
-        PowerPort first = ports.getFirst();
-        boolean connected = true;
-        Map<RangeCell, List<RangeBucket>> nearby = new HashMap<>();
-        for (PowerPort port : ports) {
-            RangeCell cell = RangeCell.of(port.position(), this.side);
-            for (RangeBucket bucket : nearby.computeIfAbsent(cell, this::nearby)) {
-                bucket.collect(port, hits);
-            }
-            // 除首个端口外，每个新端口都与某个前驱相交，便可归纳证明整批连通。
-            if (port != first && hits.isEmpty()) {
-                connected = false;
-            }
-            port.neighbors.stage(hits);
-            hits.clear();
-            this.cells.get(cell).add(port);
+    }
+
+    void insertSphere(PowerPort port, Map<RangeCell, List<RangeBucket>> nearby, List<PowerPort> hits) {
+        RangeCell cell = RangeCell.of(port.position(), this.side);
+        for (RangeBucket bucket : nearby.computeIfAbsent(cell, this::nearby)) {
+            bucket.collect(port, hits);
         }
-        for (PowerPort port : ports) {
-            port.neighbors.complete(port);
-            port.reindex = false;
-        }
-        return connected;
+        this.cells.get(cell).add(port);
     }
 
     private List<RangeBucket> nearby(RangeCell cell) {
@@ -88,9 +75,19 @@ final class RangeLayer {
         int z1 = RangeCell.cell(bounds.maxZ + half, this.side);
         // 超大查询只访问已分配的桶，避免遍历大量空单元，计数不用 int 连乘。
         double volume = (1d + x1 - x0) * (1d + y1 - y0) * (1d + z1 - z0);
-        if (volume > 4096 || !Double.isFinite(this.side)) {
+        if (!Double.isFinite(this.side)) {
             for (var bucket : this.cells.values()) {
                 bucket.collect(source, result);
+            }
+            return;
+        }
+        // 大球查询稀疏的小盒层时，只筛选已有单元，避免为大量空格分配键或逐一测试远端盒子。
+        if (volume > 4096 || (volume >= 64 && volume > this.cells.size() * 2.0)) {
+            for (var entry : this.cells.entrySet()) {
+                RangeCell cell = entry.getKey();
+                if (cell.x() >= x0 && cell.x() <= x1 && cell.y() >= y0 && cell.y() <= y1 && cell.z() >= z0 && cell.z() <= z1) {
+                    entry.getValue().collect(source, result);
+                }
             }
             return;
         }

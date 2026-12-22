@@ -81,6 +81,29 @@ class BulkIndexTest {
         this.check();
     }
 
+    @Test
+    void mixedScaleBuildAndSparseBoxLayerMatchAllPairsAcrossCellBoundaries() {
+        final var random = new Random(65444);
+        this.network.batch(batch -> {
+            for (int i = 0; i < 160; i++) {
+                Vec3 center = new Vec3(i * 16 - 1232, 0, 3);
+                this.ports.add(batch.connect(OrientedBox.cube(center, 0.5), Power.IDLE, this.listen));
+                if (i % 4 == 0) {
+                    var sphere = new Sphere(center.add(0, random.nextDouble(-4, 4), 0), 48);
+                    this.ports.add(batch.connect(sphere, new Power(2, 1), this.listen));
+                }
+            }
+            this.ports.add(batch.connect(new Sphere(Vec3.ZERO, 4000), Power.IDLE, this.listen));
+        });
+        this.check();
+        assertEquals(201, this.ports.getFirst().state().size());
+        this.ports.removeLast().close();
+        for (int i = 0; i < 25; i++) {
+            this.ports.get(i * 5 + 1).moveTo(new Vec3(10000, i * 80, 0));
+        }
+        this.check();
+    }
+
     private void check() {
         SpatialUpdateTest.checkComponents(this.ports);
         for (PowerPort a : this.ports) {
