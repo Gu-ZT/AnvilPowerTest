@@ -1,0 +1,23 @@
+base.archivesName = 'anvil-power-test'
+
+dependencies {
+    implementation project(':power')
+}
+
+neoForge {
+    mods {
+        anvilpowertest {
+            sourceSet sourceSets.main
+            sourceSet project(':power').sourceSets.main
+        }
+    }
+    runs {
+        client { client() }
+        gameTestServer {
+            type = 'gameTestServer'
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'anvilpowertest'
+        }
+    }
+}
+
+jar { from project(':power').sourceSets.main.output }
