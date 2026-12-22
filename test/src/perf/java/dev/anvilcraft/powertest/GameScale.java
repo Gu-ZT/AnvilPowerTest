@@ -154,7 +154,7 @@ public final class GameScale {
                 player.teleportTo(level, 0.5, height, 0.5, Set.of(), 0, 90, true);
             }
             long before = System.nanoTime();
-            setup(level, SCENES.get(serverStage));
+            level.getData(AnvilPowerTest.NETWORK).batch(batch -> setup(level, SCENES.get(serverStage)));
             setupTime = System.nanoTime() - before;
             settle = serverStage == 0 ? 180 : 40;
             System.out.println("PERF SETUP " + serverStage + " " + SCENES.get(serverStage) + " ms=" + setupTime / 1e6);
@@ -213,6 +213,9 @@ public final class GameScale {
         for (BlockPos pos : places) {
             if (fixed.contains(pos) && BLOCKS.add(pos)) {
                 level.setBlock(pos, AnvilPowerTest.LINK_RELAY.getDefaultState(), Block.UPDATE_CLIENTS);
+                if (level.getBlockEntity(pos) instanceof DeviceBlockEntity device) {
+                    device.attach();
+                }
             }
         }
         for (int i = 0; i < scene.moving(); i++) {

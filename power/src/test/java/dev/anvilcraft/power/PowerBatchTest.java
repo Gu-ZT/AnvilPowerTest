@@ -1,0 +1,83 @@
+package dev.anvilcraft.power;
+
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PowerBatchTest {
+    private static final Sphere ORIGIN = new Sphere(Vec3.ZERO, 1);
+    private final PowerNetwork network = new PowerNetwork();
+    private final List<GridState> events = new ArrayList<>();
+    private final PowerNetworkListener listener = (port, before, after) -> this.events.add(after);
+
+    @Test
+    void creationMotionAndRemovalOnlyNotifyTheFinalState() {
+        List<PowerPort> ports = new ArrayList<>();
+        this.network.batch(batch -> {
+            for (int i = 0; i < 100; i++) {
+                ports.add(batch.connect(ORIGIN.at(new Vec3(i * 1.5, 0, 0)), Power.IDLE, this.listener));
+            }
+            ports.getFirst().setPower(new Power(8, 0));
+            ports.getLast().setPower(new Power(0, 6));
+            assertTrue(this.network.at(Vec3.ZERO).isEmpty());
+            assertTrue(this.events.isEmpty());
+        });
+        assertEquals(100, this.events.size());
+        assertTrue(this.events.stream().allMatch(state -> state.equals(new GridState(1, 100, 8, 6))));
+        this.events.clear();
+        var middle = ports.get(40);
+        this.network.batch(batch -> {
+            batch.moveTo(middle, Vec3.ZERO);
+            middle.moveTo(new Vec3(60, 0, 0));
+            batch.connect(ORIGIN, Power.IDLE, this.listener).close();
+        });
+        assertTrue(this.events.isEmpty());
+        this.network.batch(batch -> {
+            batch.disconnect(middle);
+            middle.close();
+            batch.setPower(ports.getLast(), new Power(0, 4));
+        });
+        ports.remove(middle);
+        assertEquals(100, this.events.size());
+        assertNotEquals(ports.getFirst().state().id(), ports.getLast().state().id());
+        SpatialUpdateTest.checkComponents(ports);
+        this.network.batch(batch -> ports.forEach(PowerPort::close));
+        assertTrue(this.network.at(Vec3.ZERO).isEmpty());
+    }
+
+    @Test
+    void failuresDoNotLeavePartialChangesAndExpiredHandlesAreRejected() {
+        final var other = new PowerNetwork().connect(ORIGIN, Power.IDLE, this.listener);
+        final var port = this.network.connect(ORIGIN, Power.IDLE, this.listener);
+        this.events.clear();
+        var previous = new AtomicReference<PowerBatch>();
+        var pending = new AtomicReference<PowerPort>();
+        assertThrows(IllegalArgumentException.class, () -> this.network.batch(batch -> {
+            previous.set(batch);
+            pending.set(batch.connect(ORIGIN, Power.IDLE, this.listener));
+            batch.moveTo(port, new Vec3(40, 0, 0));
+            batch.disconnect(other);
+        }));
+        assertThrows(IllegalStateException.class, () -> previous.get().disconnect(port));
+        assertThrows(IllegalStateException.class, () -> pending.get().setPower(Power.IDLE));
+        assertThrows(IllegalStateException.class, () -> this.network.batch(batch -> {
+            port.close();
+            this.network.batch(nested -> {});
+        }));
+        assertThrows(IllegalStateException.class, () -> this.network.batch(batch -> {
+            port.close();
+            port.moveTo(Vec3.ZERO);
+        }));
+        assertEquals(Vec3.ZERO, port.position());
+        assertEquals(1, port.state().size());
+        assertTrue(this.events.isEmpty());
+    }
+}

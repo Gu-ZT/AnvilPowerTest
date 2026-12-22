@@ -15,6 +15,8 @@ public final class PowerPort implements AutoCloseable {
     private final long id;
     private final PowerNetworkListener listener;
     final List<PowerPort> neighbors = new ArrayList<>();
+    boolean pendingSearch;
+    boolean reindex;
     private boolean adjacent;
     private boolean touching;
     private PowerGrid grid = PowerGrid.DETACHED;
@@ -70,6 +72,10 @@ public final class PowerPort implements AutoCloseable {
     /// @throws IllegalStateException 端口已关闭
     /// @throws IllegalArgumentException 新中心不是有效的有限坐标
     public void moveTo(Vec3 position) {
+        if (this.network.active != null) {
+            this.network.active.moveTo(this, position);
+            return;
+        }
         PowerRange next = this.range;
         if (!position.equals(this.position())) {
             next = this.range.at(position);
@@ -82,6 +88,10 @@ public final class PowerPort implements AutoCloseable {
     /// @param power 新的发电和用电功率
     /// @throws IllegalStateException 端口已关闭
     public void setPower(Power power) {
+        if (this.network.active != null) {
+            this.network.active.setPower(this, power);
+            return;
+        }
         this.update(this.range, power);
     }
 
@@ -91,6 +101,10 @@ public final class PowerPort implements AutoCloseable {
     /// @param power 与新范围一起生效的功率
     /// @throws IllegalStateException 端口已关闭
     public void update(PowerRange range, Power power) {
+        if (this.network.active != null) {
+            this.network.active.update(this, range, power);
+            return;
+        }
         if (this.grid == PowerGrid.DETACHED) {
             throw new IllegalStateException("端口已关闭");
         }
@@ -106,9 +120,20 @@ public final class PowerPort implements AutoCloseable {
     /// 断开端口并结算受影响的电网。重复关闭没有副作用；重新接入需创建新端口。
     @Override
     public void close() {
-        if (this.grid != PowerGrid.DETACHED) {
+        if (this.network.active != null) {
+            this.network.active.disconnect(this);
+        } else if (this.grid != PowerGrid.DETACHED) {
             this.network.disconnect(this);
         }
+    }
+
+    void apply(PendingPort pending) {
+        this.range = pending.range;
+        this.power = pending.power;
+    }
+
+    boolean ownedBy(PowerNetwork owner) {
+        return owner == this.network;
     }
 
     PowerGrid grid() {

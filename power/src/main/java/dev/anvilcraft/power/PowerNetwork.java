@@ -1,11 +1,13 @@
 package dev.anvilcraft.power;
 
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /// 一个服务端世界的电网集合。所有操作都在世界线程完成，元件在自身的游戏刻中执行工作。
 ///
@@ -15,6 +17,7 @@ public final class PowerNetwork {
     private final ArrayDeque<Runnable> notifications = new ArrayDeque<>();
     private boolean dispatching;
     private long nextId = 1;
+    @Nullable PowerBatch active;
 
     /// 创建一个没有端口的独立电网空间。
     public PowerNetwork() {}
@@ -26,12 +29,91 @@ public final class PowerNetwork {
     /// @param listener 接收该端口的电网快照变更
     /// @return 由宿主持有、在卸载时关闭的端口
     public PowerPort connect(PowerRange range, Power power, PowerNetworkListener listener) {
-        PowerPort port = new PowerPort(this, this.nextId++, range, power, listener);
+        if (this.active != null) {
+            return this.active.connect(range, power, listener);
+        }
+        PowerPort port = this.create(range, power, listener);
         this.index.add(port);
         this.index.refresh(port);
         this.join(port, Power.IDLE);
         this.dispatch();
         return port;
+    }
+
+    PowerPort create(PowerRange range, Power power, PowerNetworkListener listener) {
+        return new PowerPort(this, this.nextId++, range, power, listener);
+    }
+
+    /// 显式合并同一世界线程的写入，包括宿主在回调中直接调用的本网络端口操作。
+    /// 读取仍为提交前的状态。正常返回后一次结算并派发最终差异；回调抛出时丢弃暂存写入。
+    /// 不支持嵌套。提交后的监听器异常不会回滚已经发布的状态。
+    ///
+    /// @param writer 在其生命周期内使用批量写入器的同步回调
+    /// @throws IllegalStateException 已经在收集本网络的批量写入
+    public void batch(Consumer<PowerBatch> writer) {
+        if (this.active != null) {
+            throw new IllegalStateException("不能嵌套电网批次");
+        }
+        PowerBatch batch = new PowerBatch(this);
+        this.active = batch;
+        try {
+            writer.accept(batch);
+        } finally {
+            this.active = null;
+        }
+        this.commit(batch);
+        this.dispatch();
+    }
+
+    private void commit(PowerBatch batch) {
+        Set<PowerGrid> grids = new LinkedHashSet<>();
+        Set<PowerPort> affected = new LinkedHashSet<>();
+        batch.changes.forEach((port, pending) -> {
+            boolean adding = port.grid() == PowerGrid.DETACHED;
+            port.reindex = adding || pending.closing || !port.range().equals(pending.range);
+            if (!adding) {
+                grids.add(port.grid());
+                if (port.reindex) {
+                    this.index.remove(port.range(), port);
+                }
+            }
+        });
+        // 旧分量内的边只扫描一次，不在密集图上反复从长邻接表中删除各个端点。
+        for (PowerGrid grid : grids) {
+            for (PowerPort member : grid.members) {
+                if (member.reindex) {
+                    member.neighbors.clear();
+                } else {
+                    member.neighbors.removeIf(other -> other.reindex);
+                }
+            }
+        }
+        batch.changes.forEach((port, pending) -> {
+            if (pending.closing) {
+                port.assign(PowerGrid.DETACHED, this.notifications);
+            } else {
+                port.apply(pending);
+                affected.add(port);
+                if (port.reindex) {
+                    this.index.refresh(port);
+                    this.index.add(port);
+                    for (PowerPort other : port.neighbors) {
+                        if (other.grid() != PowerGrid.DETACHED) {
+                            grids.add(other.grid());
+                        }
+                    }
+                }
+            }
+            port.reindex = false;
+        });
+        for (PowerGrid grid : grids) {
+            for (PowerPort port : grid.members) {
+                if (port.grid() != PowerGrid.DETACHED) {
+                    affected.add(port);
+                }
+            }
+        }
+        this.rebuild(affected);
     }
 
     /// 查询覆盖指定点的电网，包括边界上相切但互不连通的电网。
@@ -140,16 +222,20 @@ public final class PowerNetwork {
     }
 
     private void rebuild(Set<PowerPort> remaining) {
-        while (!remaining.isEmpty()) {
-            this.rebuildComponent(remaining);
+        for (PowerPort port : remaining) {
+            port.pendingSearch = true;
+        }
+        for (PowerPort port : remaining) {
+            if (port.pendingSearch) {
+                this.rebuildComponent(port);
+            }
         }
     }
 
-    private void rebuildComponent(Set<PowerPort> remaining) {
+    private void rebuildComponent(PowerPort first) {
         PowerGrid grid = new PowerGrid(GridState.DISCONNECTED);
         ArrayDeque<PowerPort> queue = new ArrayDeque<>();
-        PowerPort first = remaining.iterator().next();
-        remaining.remove(first);
+        first.pendingSearch = false;
         queue.add(first);
         long id = first.id();
         long generation = 0;
@@ -161,7 +247,8 @@ public final class PowerNetwork {
             generation += port.power().generation();
             demand += port.power().demand();
             for (PowerPort neighbor : port.neighbors) {
-                if (remaining.remove(neighbor)) {
+                if (neighbor.pendingSearch) {
+                    neighbor.pendingSearch = false;
                     queue.addLast(neighbor);
                 }
             }

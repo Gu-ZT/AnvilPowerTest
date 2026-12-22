@@ -84,6 +84,10 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     @Override
     public void onLoad() {
         super.onLoad();
+        this.attach();
+    }
+
+    void attach() {
         if (this.level instanceof ServerLevel server && this.port == null) {
             this.port = server.getData(AnvilPowerTest.NETWORK).connect(this.range, this.power(),
                 PowerNetworkListener.display(this::onGridChanged));
