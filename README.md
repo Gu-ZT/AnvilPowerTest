@@ -73,9 +73,9 @@ port.close();
 
 [Sphere](power/src/main/java/dev/anvilcraft/power/Sphere.java) 直接按半径建模。球球比较球心距离与半径和；球盒把球心投影到盒的三个局部轴，比较到最近点的距离与球半径。沿用旧 `PowerGrid.connect` 的范围重叠语义：内部重叠才连通，只贴面、贴边或相切不导电。点查询包含边界。
 
-[RangeIndex](power/src/main/java/dev/anvilcraft/power/RangeIndex.java) 按范围最大轴向尺寸选择网格层（向上取 2 的幂，最小边长 4），每个端口只在中心所在的桶中保存一次。查询按各层的半格宽度扩张，跨度过大时只扫描已分配的桶。候选仍须通过球球、球盒或盒盒精确相交检测。
+[RangeIndex](power/src/main/java/dev/anvilcraft/power/RangeIndex.java) 按范围最大轴向尺寸选择网格层（向上取 2 的幂，最小边长 4），每个端口只在中心所在的桶中保存一次。查询按各层的半格宽度扩张，跨度过大时只扫描已分配的桶。[RangeBucket](power/src/main/java/dev/anvilcraft/power/RangeBucket.java) 连续存放球心和半径，同桶内移动、缩放和换形都会刷新对应槽位。未命中的球不需要再读取端口对象；涉及旋转盒时仍调用精确形状检测。
 
-双向邻接表记录反向槽位，删边时用尾元素填补空位，不再扫描对端整张表。移动后只替换变化的邻接边。合网保留较大的成员集合；删边存在公共邻居时，可以直接证明两端仍连通。无法证明时在受影响分量内进行广度优先搜索，不能把“没找到两跳路径”当成断网。空间索引不改变相切、桥接或拆网语义。
+双向邻接表记录反向槽位，删边时用尾元素填补空位，不再扫描对端整张表。移动后只替换变化的邻接边，并在添加新边时判定是否需要并网，不再为此重扫全部邻居。合网保留较大的成员集合；删边存在公共邻居时，可以直接证明两端仍连通。无法证明时在受影响分量内进行广度优先搜索，不能把“没找到两跳路径”当成断网。空间索引不改变相切、桥接或拆网语义。
 
 ### 4. 实时功率与事件
 
@@ -97,9 +97,9 @@ network.batch(batch -> {
 });
 ```
 
-写入回调内的读取仍见旧快照；对同一网络直接使用端口写方法也会加入本次事务。正常返回后按最终形状重建受影响的分量，纯功率批次只合并差额。每个变更端口至多通知一次，通知时其他端口也已结算。写入回调抛异常会丢弃未发布的电网写入，不回滚世界方块或宿主的其他副作用。禁止嵌套或保存写入器供稍后使用；普通单端口写入仍然同步生效。
+写入回调内的读取仍见旧快照；对同一网络直接使用端口写方法也会加入本次事务。正常返回后按最终形状结算受影响的分量，纯功率批次只合并差额。同网小批断线逐次在已删边的图上证明剩余端口仍连通；任一步无法证明，就在全部断线后重建，避免两个即将移除的桥互相作证。每个变更端口至多通知一次，通知时其他端口也已结算。写入回调抛异常会丢弃未发布的电网写入，不回滚世界方块或宿主的其他副作用。禁止嵌套或保存写入器供稍后使用；普通单端口写入仍然同步生效。
 
-测试模组的 [DeviceUnloads](test/src/main/java/dev/anvilcraft/powertest/DeviceUnloads.java) 在引擎清空区块或实体卸载队列时按网络收集关闭请求，在该次同步调用返回前提交。两个 `processUnloads` Mixin 仅在 `test` 包中；移植到其他游戏版本时要复核方法签名和回调顺序。手动拆除、普通移动和功率变化不等卸载队列。`power` 库本身不注入游戏方法。
+测试模组的 [DeviceUnloads](test/src/main/java/dev/anvilcraft/powertest/DeviceUnloads.java) 在引擎同步降级区块或清空卸载队列时按网络收集断线请求，在该次调用返回前提交。区块先停止跟踪实体、再写入存储；如果同一实体在移除前恢复跟踪，立即恢复接线。`updateChunkFutures`、`processUnloads` 与 `startTracking` 的 Mixin 仅在 `test` 包中；移植到其他游戏版本时要复核方法签名和回调顺序。手动拆除、普通移动和功率变化不等卸载队列。`power` 库本身不注入游戏方法。
 
 ### 5. 同网渲染与同步
 
@@ -107,7 +107,7 @@ network.batch(batch -> {
 - [GridMeter](test/src/main/java/dev/anvilcraft/powertest/GridMeter.java) 用 AnvilLib RPC 把服务端读数发给操作玩家。校验器只允许客户端接收显示调用；操作和结算仍由服务端执行。无发电、无负载的中继网可以连通，但不发光。
 - [PowerRangeRenderEvents](test/src/main/java/dev/anvilcraft/powertest/client/PowerRangeRenderEvents.java) 在提取阶段按服务端电网编号分组，灯是负载而非可视范围源。客户端不通过可见设备重新猜拓扑。[PowerRangeRenderer](power/src/main/java/dev/anvilcraft/power/client/PowerRangeRenderer.java) 对编号做哈希并映射至 HSV 色相。拆网和合网后以新编号为准，颜色不作为存档标识。
 - 底色、条纹和边线分层绘制，共用同一份裁剪后的外壳。底色不透明度约 13%，条纹中心约 35%。仅当全网发电小于用电时，条纹改为红色；底色、边框和交线始终使用电网色。缺电状态独立于设备亮灭，零发电、零负载的中继不会告警。供电变化不重建外壳，也不重置条纹相位。
-- 默认由 [RangePipeline](power/src/main/java/dev/anvilcraft/power/client/RangePipeline.java) 使用引擎透明通道绘制解析球面和四元数旋转盒，同时支持改进透明度（OIT）。每帧用当前范围重新拟合同网层次包围盒树。相邻球的根平面只用于收紧光栅化代理；候选太多或含盒子时，着色器仍查询完整树。每个像素求射线的进入与离开交点，剔除同网内部面，在外壳上绘制交线、边框与球面经纬线。
+- 默认由 [RangePipeline](power/src/main/java/dev/anvilcraft/power/client/RangePipeline.java) 使用引擎透明通道绘制解析球面和四元数旋转盒，同时支持改进透明度（OIT）。每帧用当前范围重新拟合同网层次包围盒树。相邻球的根平面收紧光栅化代理和查询边界。每个代理先收集局部候选，普通球直接读取球心与半径，盒子与重合球通过叶节点地址保留基轴和相同表面的取舍顺序。候选超出预算或像素覆盖范围过大时查询完整树，不截断候选。每个像素求射线的进入与离开交点，剔除同网内部面，在外壳上绘制交线、边框与球面经纬线。
 - 原来的 [MeshUnion](power/src/main/java/dev/anvilcraft/power/client/MeshUnion.java) 凸面片裁剪路径保留为兼容与对照。需要它时向**游戏 JVM** 传 `-Danvilpower.cpuRenderer=true`，不是给 Gradle 守护进程传参。大规模动态电网不建议使用此模式。
 - 表面按世界坐标投影 `u = 0.65 × (x + y + z) − (gameTime % 40 + partialTick) / 40`。整帧减去相机附近的整数纹理周期以保留远坐标精度。条纹穿过盒棱、球面与交线时相位一致，40 个游戏刻滚动一周。提交阶段由 [PowerRangeFrame](power/src/main/java/dev/anvilcraft/power/client/PowerRangeFrame.java) 读取提取好的几何和颜色，不再访问实体或世界。
 
@@ -119,7 +119,7 @@ network.batch(batch -> {
 - **选边**：按世界坐标 X、Y、Z 的字典序插入。共圆或共球时由后插入的点重新剖分，因此轴对齐矩形从较小坐标角连至较大坐标角，立方格的体对角线从 `(-X,-Y,-Z)` 连到 `(+X,+Y,+Z)`。非平局时仍按几何关系选边。
 - **显示**：剖分后逐边调用 `PowerRange.intersects`，只保留两端范围内部重叠的边。即使通过第三个设备间接通电，两端相切或分离也不画线。中心连线与外壳边框共用 [LineSegment](power/src/main/java/dev/anvilcraft/power/LineSegment.java)，使用电网色，缺电时仍然只有条纹变红。连线不反过来决定电网是否接通。
 
-共面点先投到正交基并使用二维扫描线；空间点沿共享面搜索四面体空腔。默认解析渲染路径中，96 个及以下端点同步计算，较大网络用一个有界后台队列，每网至多一个在途任务、每游戏刻至多提交一次。任务只接收冻结的 `RelayPoint` 数据，不读取世界。端点成员或顺序改变时丢弃旧结果，首份结果完成前不画旧线。移动期间允许候选拓扑略滞后，但端点位置和范围相交判定逐帧更新。切换世界或关闭显示时调用 `PowerRangeRenderer.clear()`。
+共面点先投到正交基并使用二维扫描线；空间点沿共享面搜索四面体空腔，按本次插入的顶点序号配对新面。只有在缝合完成后才复用被移除的单元；复用范围限于单次剖分。默认解析渲染路径中，96 个及以下端点同步计算，较大网络用一个有界后台队列，每网至多一个在途任务、每游戏刻至多提交一次。先提交剖分再构建外壳空间树，两者可以并行。任务只接收冻结的 `RelayPoint` 数据，不读取世界。端点成员或顺序改变时丢弃旧结果，首份结果完成前不画旧线。移动期间允许候选拓扑略滞后，但端点位置和范围相交判定逐帧更新。切换世界或关闭显示时调用 `PowerRangeRenderer.clear()`。
 
 ## 迁回 AnvilCraft 时的边界
 
@@ -131,11 +131,11 @@ network.batch(batch -> {
 
 ## 性能
 
-[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、区块装卸、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
+[性能报告与复测说明](docs/perf/README.md)收录 2,048 个元件（512 个运动）的单层与双层全效果测试、区块装卸、旋转盒与运动球混合的三通道 OIT 对照、原 15 组复测及万端口微基准。压测使用独立的 `:test:runPerfClient`、`:test:perfReport` 和 `:test:perfCore`，不会改动普通客户端存档。
 
 ## 验证
 
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。
 - `./gradlew.bat build`：编译两个模块、运行库单元测试并打包。测试覆盖相交边界、随机移动对照、拆并网、回调重入、并集外壳与局部缓存、远坐标条纹、分层着色、乱序网格的对角线和连线端点移动。
-- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、移动电源进出范围，以及两类移动中继的零发电、桥接、连线与拆网。
+- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
 - `./gradlew.bat :test:runData :test:prepareClientRun`：加载数据环境、准备客户端资源与启动参数。实际显示效果需用 `:test:runClient` 进入世界观察。
