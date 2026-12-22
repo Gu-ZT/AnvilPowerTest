@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.anvilcraft.powertest.trace",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["NetworkTrace", "ViewTrace", "ServerTrace", "LevelTrace", "ChunkTrace", "StorageTrace", "PlayerTrace", "PlayerSaveTrace"],
+  "mixins": ["NetworkTrace", "ViewTrace", "ServerTrace", "BlockableEventLoopTrace", "LevelTrace", "ChunkTrace", "StorageTrace", "PlayerTrace", "PlayerSaveTrace"],
   "injectors": {"defaultRequire": 1}
 }
