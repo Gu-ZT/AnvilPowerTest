@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "lit=false": { "model": "anvilpowertest:block/generator" },
+    "lit=true": { "model": "anvilpowertest:block/generator_on" }
+  }
+}

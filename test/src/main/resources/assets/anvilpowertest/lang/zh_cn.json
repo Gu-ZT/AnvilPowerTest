@@ -1,0 +1,10 @@
+{
+  "block.anvilpowertest.generator": "旋转发电机",
+  "block.anvilpowertest.relay": "球形中继器",
+  "block.anvilpowertest.lamp": "负载灯",
+  "item.anvilpowertest.drone_launcher": "移动电源投放器",
+  "entity.anvilpowertest.drone": "移动电源",
+  "message.anvilpowertest.grid": "电网 #%1$s · %2$s 个元件  |  发电 %3$s  用电 %4$s  余量 %5$s",
+  "item.anvilpowertest.relay_drone_launcher": "移动中继投放器",
+  "entity.anvilpowertest.relay_drone": "移动中继"
+}

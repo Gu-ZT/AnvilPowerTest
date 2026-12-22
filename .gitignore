@@ -6,3 +6,4 @@
 *.iml
 .vscode/
 *.log
+/test/run-26.4.1/

@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "lit=false": { "model": "anvilpowertest:block/lamp" },
+    "lit=true": { "model": "anvilpowertest:block/lamp_on" }
+  }
+}

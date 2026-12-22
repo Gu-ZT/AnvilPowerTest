@@ -1,0 +1,165 @@
+package dev.anvilcraft.powertest;
+
+import dev.anvilcraft.lib.v2.registrum.Registrum;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.FunctionGameTestInstance;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.TestData;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.RegisterGameTestsEvent;
+
+import java.util.Map;
+import java.util.function.Consumer;
+
+/** 在真实服务端世界中验证方块加载、同刻通知和实体生命周期。 */
+public final class PowerGameTests {
+    static void register(Registrum reg, IEventBus bus) {
+        Map<String, Consumer<GameTestHelper>> cases = Map.of(
+            "rotate_and_switch", PowerGameTests::rotateAndSwitch,
+            "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
+            "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
+            "drone_crosses_boundary", PowerGameTests::droneCrossesBoundary,
+            "mobile_relay", PowerGameTests::mobileRelay
+        );
+        cases.forEach((name, test) -> reg.simple(name, Registries.TEST_FUNCTION, () -> test));
+        bus.addListener((RegisterGameTestsEvent event) -> {
+            var environment = event.registerEnvironment(AnvilPowerTest.id("power"));
+            var data = new TestData<>(environment, AnvilPowerTest.id("empty"), 120, 0, true);
+            cases.keySet().forEach(name -> {
+                var id = AnvilPowerTest.id(name);
+                var function = ResourceKey.create(Registries.TEST_FUNCTION, id);
+                event.registerTest(id, new FunctionGameTestInstance(function, data));
+            });
+        });
+    }
+
+    public static void rotateAndSwitch(GameTestHelper test) {
+        BlockPos source = new BlockPos(4, 2, 4);
+        BlockPos lamp = source.east(4);
+        test.setBlock(source, AnvilPowerTest.GENERATOR.get());
+        test.setBlock(lamp, AnvilPowerTest.LAMP.get());
+        test.runAfterDelay(3, () -> {
+            DeviceBlockEntity generator = test.getBlockEntity(source, DeviceBlockEntity.class);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            generator.adjustGenerator(true);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            generator.adjustGenerator(true);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            generator.adjustGenerator(false);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.assertTrue(generator.grid().size() == 1, "旋转后负载仍连接到发电机");
+            test.succeed();
+        });
+    }
+
+    public static void overloadAndRemoveRelay(GameTestHelper test) {
+        BlockPos generator = new BlockPos(2, 2, 5);
+        BlockPos relay = generator.east(6);
+        BlockPos lamp = relay.east(3);
+        BlockPos extra = relay.south(2);
+        test.setBlock(generator, AnvilPowerTest.GENERATOR.get());
+        test.setBlock(relay, AnvilPowerTest.RELAY.get());
+        test.setBlock(lamp, AnvilPowerTest.LAMP.get());
+        test.setBlock(extra, AnvilPowerTest.LAMP.get());
+        test.runAfterDelay(3, () -> {
+            DeviceBlockEntity load = test.getBlockEntity(lamp, DeviceBlockEntity.class);
+            var source = test.getBlockEntity(generator, DeviceBlockEntity.class);
+            var bridge = test.getBlockEntity(relay, DeviceBlockEntity.class);
+            test.assertTrue(load.grid().size() == 4 && load.grid().balance() < 0, "球形中继应接通两个负载并触发过载");
+            test.assertTrue(source.view().deficit() && bridge.view().deficit(), "过载时同网的盒面和球面都应显示红条纹");
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.destroyBlock(extra);
+            test.assertTrue(!source.view().deficit() && !bridge.view().deficit(), "负载移除后应立即恢复电网色条纹");
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            test.destroyBlock(relay);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.assertTrue(load.grid().size() == 1, "移除中继后电网未拆分");
+            test.succeed();
+        });
+    }
+
+    public static void restoreOrientationAfterReplacement(GameTestHelper test) {
+        BlockPos source = new BlockPos(4, 2, 4);
+        BlockPos lamp = source.south(4);
+        test.setBlock(source, AnvilPowerTest.GENERATOR.get());
+        test.setBlock(lamp, AnvilPowerTest.LAMP.get());
+        test.runAfterDelay(3, () -> {
+            DeviceBlockEntity generator = test.getBlockEntity(source, DeviceBlockEntity.class);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            generator.adjustGenerator(false);
+            generator.adjustGenerator(false);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            var registries = test.getLevel().registryAccess();
+            var tag = generator.saveWithoutMetadata(registries);
+            test.destroyBlock(source);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.setBlock(source, AnvilPowerTest.GENERATOR.get());
+            DeviceBlockEntity replacement = test.getBlockEntity(source, DeviceBlockEntity.class);
+            replacement.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, tag));
+            test.runAfterDelay(3, () -> {
+                test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+                test.assertTrue(replacement.grid().size() == 2, "恢复朝向后存在重复端口");
+                test.succeed();
+            });
+        });
+    }
+
+    public static void droneCrossesBoundary(GameTestHelper test) {
+        BlockPos lamp = new BlockPos(7, 2, 5);
+        test.setBlock(lamp, AnvilPowerTest.LAMP.get());
+        PowerDrone drone = test.spawn(AnvilPowerTest.DRONE.get(), lamp.above(2));
+        test.runAtTickTime(4, () -> test.assertBlockProperty(lamp, BlockStateProperties.LIT, true));
+        test.runAtTickTime(40, () -> test.assertBlockProperty(lamp, BlockStateProperties.LIT, false));
+        test.runAtTickTime(80, () -> {
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            var center = drone.position();
+            drone.setPos(center.add(5, 0, 0));
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            drone.setPos(center);
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+            drone.discard();
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.succeed();
+        });
+    }
+
+    public static void mobileRelay(GameTestHelper test) {
+        BlockPos source = new BlockPos(2, 2, 5);
+        BlockPos lamp = source.east(8);
+        test.setBlock(lamp, AnvilPowerTest.LAMP.get());
+        var drone = test.spawn(AnvilPowerTest.RELAY_DRONE.get(), source.east(6));
+        test.runAfterDelay(3, () -> {
+            var load = test.getBlockEntity(lamp, DeviceBlockEntity.class);
+            test.assertTrue(load.grid().size() == 2 && load.grid().generation() == 0, "移动中继不能独立供电");
+            test.assertTrue(drone.view().deficit(), "移动中继连接无电负载时应显示红条纹");
+            test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+            test.setBlock(source, AnvilPowerTest.GENERATOR.get());
+            test.runAfterDelay(2, () -> {
+                var generator = test.getBlockEntity(source, DeviceBlockEntity.class);
+                var center = Vec3.atCenterOf(test.absolutePos(source.east(6)));
+                drone.setPos(center);
+                test.assertTrue(load.grid().size() == 3 && load.grid().generation() == 8, "移动中继未正确桥接");
+                test.assertTrue(generator.view().gridId() == drone.view().gridId(), "合网后颜色标识不同");
+                test.assertTrue(!drone.view().deficit(), "桥接供电后移动中继仍在告警");
+                test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+                drone.setPos(center.add(3, 0, 0));
+                test.assertTrue(generator.view().gridId() != drone.view().gridId(), "拆网后颜色标识未更新");
+                test.assertTrue(drone.view().deficit() && !generator.view().deficit(), "拆网后只有连接负载的一侧应告警");
+                test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+                drone.setPos(center.add(0, 4, 0));
+                test.assertTrue(!drone.view().lit() && !drone.view().deficit(), "无发电且无负载的中继不应发光或告警");
+                drone.setPos(center);
+                test.assertBlockProperty(lamp, BlockStateProperties.LIT, true);
+                drone.discard();
+                test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
+                test.succeed();
+            });
+        });
+    }
+}
