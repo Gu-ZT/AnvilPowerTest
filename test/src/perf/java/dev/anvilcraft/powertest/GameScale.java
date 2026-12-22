@@ -44,6 +44,7 @@ import java.util.function.Consumer;
 public final class GameScale {
     private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
     private static long cpuStart;
+    private static long tickStart;
     private static final List<PerfScene> SCENES = PerfScene.scenes();
     private static final List<PowerDrone> DRONES = new ArrayList<>();
     private static final Set<BlockPos> BLOCKS = new HashSet<>();
@@ -137,7 +138,7 @@ public final class GameScale {
             frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,"
                 + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches"
                 + (FrameAudit.ENABLED ? ",window,audit,verify_ns,submit_ns" : ""));
-            ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
+            ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick,pre_ns");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
                 + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit"
                 + PlacementTrial.HEADER);
@@ -172,6 +173,7 @@ public final class GameScale {
 
     @SubscribeEvent
     public static void pre(ServerTickEvent.Pre event) {
+        tickStart = System.nanoTime();
         cpuStart = CPU.isCurrentThreadCpuTimeSupported() ? CPU.getCurrentThreadCpuTime() : 0;
         moves = 0;
         moveTime = 0;
@@ -191,7 +193,7 @@ public final class GameScale {
             PerfTrace.record(server, serverStage);
         }
         if (continuity != null) {
-            continuity.post(server);
+            continuity.post(server, tickStart);
         }
         if (placement != null) {
             placement.sample(server);
@@ -214,7 +216,7 @@ public final class GameScale {
             if (continuity != null) {
                 continuity.next();
             } else if (request == 1 && "acceptance".equals(System.getProperty("power.suite", "acceptance"))) {
-                continuity = new Continuity(server.getTickCount());
+                continuity = new Continuity(server.getTickCount(), tickStart);
             }
             serverStage = request;
             request = -1;
@@ -288,7 +290,7 @@ public final class GameScale {
             long[] times = server.getTickTimesNanos();
             long duration = times[server.getTickCount() % times.length];
             ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime
-                + "," + server.getTickCount());
+                + "," + server.getTickCount() + "," + tickStart);
             if (duration >= 100_000_000L) {
                 long cpu = cpuStart == 0 ? 0 : CPU.getCurrentThreadCpuTime() - cpuStart;
                 System.out.println("PERF SPIKE tick=" + server.getTickCount() + " total=" + duration / 1e6 + " move=" + moveTime / 1e6

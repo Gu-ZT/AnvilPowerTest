@@ -15,6 +15,10 @@ final class Continuity {
     private final List<String> rows = new ArrayList<>();
     private long start;
     private long previous;
+    private long previousPre;
+    private long maxPre;
+    private int prePeakTick;
+    private int longStarts;
     private int first;
     private int last;
     private int postPeakTick;
@@ -27,9 +31,10 @@ final class Continuity {
     private int longTicks;
     private int longIntervals;
 
-    Continuity(int tick) {
+    Continuity(int tick, long tickStart) {
+        this.previousPre = tickStart;
         this.rows.add("stage,from_tick,to_tick,start_ns,end_ns,frames,frame_max_ms,tick_max_ms,post_max_ms,"
-            + "peak_tick,peak_post_tick,long_frames,long_ticks,long_posts");
+            + "peak_tick,peak_post_tick,long_frames,long_ticks,long_posts,pre_max_ms,peak_pre_tick,long_pres");
         this.first = tick;
         this.last = tick;
         this.previous = System.nanoTime();
@@ -45,12 +50,24 @@ final class Continuity {
     }
 
     // 只在服务器线程操作，不与渲染线程争用帧计数锁。
-    void post(MinecraftServer server) {
+    void post(MinecraftServer server, long tickStart) {
         int tick = server.getTickCount();
         if (tick != this.last + 1) {
             throw new IllegalStateException("Non-contiguous server ticks: " + this.last + " -> " + tick);
         }
         this.last = tick;
+        long pre = tickStart - this.previousPre;
+        if (pre <= 0) {
+            throw new IllegalStateException("Missing tick start for " + tick);
+        }
+        this.previousPre = tickStart;
+        if (pre > this.maxPre) {
+            this.maxPre = pre;
+            this.prePeakTick = tick;
+        }
+        if (pre >= LIMIT) {
+            this.longStarts++;
+        }
         long now = System.nanoTime();
         long interval = now - this.previous;
         this.previous = now;
@@ -75,12 +92,15 @@ final class Continuity {
     synchronized void next() {
         this.rows.add(this.rows.size() + "," + this.first + "," + this.last + "," + this.start + "," + this.previous + "," + this.frames
             + "," + this.maxFrame / 1e6 + "," + this.maxTick / 1e6 + "," + this.maxPost / 1e6 + "," + this.tickPeakTick + ","
-            + this.postPeakTick + "," + this.longFrames + "," + this.longTicks + "," + this.longIntervals);
+            + this.postPeakTick + "," + this.longFrames + "," + this.longTicks + "," + this.longIntervals
+            + "," + this.maxPre / 1e6 + "," + this.prePeakTick + "," + this.longStarts);
         this.start = this.previous;
         this.first = this.last;
         this.maxFrame = 0;
         this.maxTick = 0;
         this.maxPost = 0;
+        this.maxPre = 0;
+        this.longStarts = 0;
         this.frames = 0;
         this.longFrames = 0;
         this.longTicks = 0;

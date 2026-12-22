@@ -47,3 +47,35 @@ test('a 100 ms gap, screenshot frame or failed first topology is not a clean run
     data.rows[2].first_links = false;
     assert.throws(() => check(data), /1 frame >= 100 ms.*\n.*1 post >= 100 ms.*\n.*first_links/);
 });
+
+function withStarts() {
+    const data = fixture();
+    for (const span of data.spans) {
+        Object.assign(span, {pre_max_ms:50, peak_pre_tick:span.from_tick + 1, long_pres:0});
+    }
+    for (const tick of data.ticks) tick.pre_ns = tick.end_ns - tick.tick_ns;
+    return data;
+}
+
+test('reject partial Pre exports, out-of-order starts and understated peaks', () => {
+    const data = withStarts();
+    check(data);
+    assert.throws(() => check({...data, spans:fixture().spans}), /partial Pre export/);
+    assert.throws(() => check({...data, ticks:fixture().ticks}), /partial Pre export/);
+    const t = data.ticks[3];
+    t.pre_ns = t.end_ns + 1;
+    assert.throws(() => check(data), /invalid Pre clock/);
+    t.pre_ns = data.ticks[2].pre_ns;
+    assert.throws(() => check(data), /discontinuous Pre/);
+    t.pre_ns = t.end_ns;
+    assert.throws(() => check(data), /Pre peak smaller/);
+});
+
+test('a long Pre gap alone fails, even outside the sampled ticks', () => {
+    const data = withStarts();
+    const span = data.spans[0];
+    span.pre_max_ms = 100;
+    assert.throws(() => check(data), /inconsistent pre/);
+    span.long_pres = 1;
+    assert.throws(() => check(data), /1 pre >= 100 ms/);
+});

@@ -3,6 +3,11 @@ function verify(stages, rows, spans, frames, ticks) {
     if (stages.length !== 7 || spans.length !== 6 || rows.length !== stages.length || stages[0].n !== 0) {
         throw Error('Expected an empty scene followed by six full acceptance stages');
     }
+    // Pre was added in phase 12. Only complete older exports may omit this clock.
+    const hasPreTicks = ticks.some(t => 'pre_ns' in t);
+    const hasPreSpans = spans.some(s => 'pre_max_ms' in s || 'peak_pre_tick' in s || 'long_pres' in s);
+    if (hasPreTicks !== hasPreSpans) throw Error('partial Pre export');
+    const hasPre = hasPreTicks;
     const failures = [];
     for (const [i,span] of spans.entries()) {
         const stage = i + 1, s = stages[stage], row = rows[stage], previous = spans[i-1];
@@ -25,11 +30,27 @@ function verify(stages, rows, spans, frames, ticks) {
             t.some(x => !(x.tick_ns > 0 && x.end_ns > span.start_ns && x.end_ns <= span.end_ns))) {
             error('raw samples outside the span or missing frames');
         }
-        for (const peak of [span.peak_tick,span.peak_post_tick]) {
+        const peaks = [span.peak_tick,span.peak_post_tick];
+        const clocks = [['frame',span.long_frames,span.frames],['tick',span.long_ticks,last-first],
+            ['post',span.long_posts,last-first]];
+        if (hasPre) {
+            peaks.push(span.peak_pre_tick);
+            clocks.push(['pre',span.long_pres,last-first]);
+            let observed = 0;
+            for (const [j,x] of t.entries()) {
+                if (!(Number.isSafeInteger(x.pre_ns) && x.pre_ns > 0 && x.pre_ns <= x.end_ns)) error('invalid Pre clock');
+                if (!j) continue;
+                const gap = x.pre_ns - t[j-1].pre_ns;
+                if (gap <= 0 || x.server_tick !== t[j-1].server_tick + 1) error('discontinuous Pre clock');
+                if (gap / 1e6 > span.pre_max_ms) error('continuous Pre peak smaller than a raw sample');
+                if (gap >= 100e6) observed++;
+            }
+            if (observed > span.long_pres) error('missing Pre stalls');
+        }
+        for (const peak of peaks) {
             if (!(Number.isInteger(peak) && first < peak && peak <= last)) error('invalid peak tick');
         }
-        for (const [kind,count,total] of [['frame',span.long_frames,span.frames],['tick',span.long_ticks,last-first],
-            ['post',span.long_posts,last-first]]) {
+        for (const [kind,count,total] of clocks) {
             const max = span[kind + '_max_ms'];
             if (!(Number.isFinite(max) && max > 0 && Number.isInteger(count) && count >= 0 && count <= total) ||
                 (max >= 100) !== (count > 0)) error('inconsistent ' + kind + ' peak');

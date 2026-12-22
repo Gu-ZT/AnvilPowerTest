@@ -58,6 +58,9 @@ neoForge.runs.configureEach { run ->
         run.systemProperty 'anvilpowertest.snapshots', 'true'
         if (run.name == 'perfClient') run.systemProperty 'anvilpowertest.verifySnapshot', 'true'
     }
+    if (run.name in ['client', 'perfClient'] && project.findProperty('perf.reserve') == 'true') {
+        run.systemProperty 'anvilpowertest.reserve', 'true'
+    }
     def latency = project.findProperty('perf.latency')
     if (run.name in ['client', 'perfClient'] && latency in ['g1', 'g1-fixed']) {
         if (latency == 'g1-fixed') {

@@ -2,6 +2,7 @@
 
 | 基准 | 内容 |
 | --- | --- |
+| [2026-12-23 · 第十二阶段](2026-12-23-phase12/README.md) | 单人世界自动存档前的等待预算、连续 Pre / Post 双向检查及六轮复测 |
 | [2026-12-23 · 第十一阶段](2026-12-23-phase11/README.md) | 连续窗口严格验收、固定堆 G1、恢复元数据临时文件同步写入标志 |
 | [2026-12-23 · 第十阶段](2026-12-23-phase10/README.md) | 扁平端点快照、同帧收取异步结果、连线分配量及普通 / OIT 对照 |
 | [2026-12-23 · 第九阶段](2026-12-23-phase9/README.md) | 合并批量断线证明，分批拆除微基准及 G1 区块往返 |
@@ -34,13 +35,14 @@
 第十一阶段起可使用严格入口（默认 `acceptance` 方案）。下列两行用同一个已有的测试父目录，目录内会创建独立的 `anvil-power-perf/`。想用仓库所在盘则两行都去掉 `perf.storage`。快照仅用于可丢弃世界。
 
 ```powershell
-./gradlew.bat :test:runPerfClient "-Pperf.storage=$env:TEMP" '-Pperf.latency=g1-fixed' '-Pperf.placement=staged' '-Pperf.snapshot=true'
+./gradlew.bat :test:runPerfClient "-Pperf.storage=$env:TEMP" '-Pperf.latency=g1-fixed' '-Pperf.placement=staged' '-Pperf.snapshot=true' '-Pperf.reserve=true'
 ./gradlew.bat :test:perfVerify "-Pperf.storage=$env:TEMP"
 ```
 
+- `reserve=true` 是第十二阶段的可选实验，去掉即为第十一阶段的调度。只在未发布到局域网的单人集成服务器、恰有一个玩家、未暂停、未冻结、非冲刺的正常 20 TPS 下，自动存档前一次等待最多缩短 44 ms，剩余预算不低于 1 ms。继续执行原版等待和任务泵，返回时恢复绝对截止时间。会改变相邻两刻的实际间距，等待期间任务能看到临时截止时间。它不加速写盘、不处理手动保存，也不适用于要求每刻等间距的玩法。默认关闭，与 `snapshot` 独立。
 - `g1-fixed` 可选，保持压测上限 3,200 MiB，初始堆也为 3,200 MiB，G1 区域 4 MiB、停顿目标 15 ms、游戏后台线程上限 2。启动时预先触碰堆页，代价是增加启动开销与常驻内存压力。不适用于内存紧张的机器，不是硬实时保证。
-- `:test:perfVerify` 等价于 `node test/src/perf/report.cjs <本次运行目录> strict`。先生成常规报告，再与同次 `continuity.csv` 交叉检查：必须有空场和单层、双层交替各三轮，每轮 2,048 / 512、间距 8、全显示普通透明且至少 64 秒。半径、种子和视距按上述默认命令运行，校验器不从时序文件推测这些参数。少帧、断刻、时钟错位、样本超出覆盖范围、原有指标失败，或连续窗口中帧、刻、Post 任一达到 100 ms 都会返回非零状态。用 `node --test test/src/perf/continuity.test.cjs` 运行校验器自测。
-- `continuity.csv` 的每行以一次发起换场的服务端 Post 为起点，以下一次换场或结束的 Post 为终点，刻号区间为 `(from_tick, to_tick]`。从首个非空场景建造前持续到最后一次采样后，包含所有批次、热拔插、显示、截图、自动存档及刻间调度；不包含启动、初始空场和关服。帧按回调到达时所属阶段计数，跨阶段不重置上一帧时间。`long_frames`、`long_ticks`、`long_posts` 可能描述同一次卡顿，不应相加。
+- `:test:perfVerify` 等价于 `node test/src/perf/report.cjs <本次运行目录> strict`。先生成常规报告，再与同次 `continuity.csv` 交叉检查：必须有空场和单层、双层交替各三轮，每轮 2,048 / 512、间距 8、全显示普通透明且至少 64 秒。半径、种子和视距按上述默认命令运行，校验器不从时序文件推测这些参数。少帧、断刻、时钟错位、样本超出覆盖范围、原有指标失败，或连续窗口中帧、刻、相邻 Post、相邻 Pre 任一达到 100 ms 都会返回非零状态。用 `node --test test/src/perf/continuity.test.cjs` 运行校验器自测。
+- `continuity.csv` 的每行以一次发起换场的服务端 Post 为起点，以下一次换场或结束的 Post 为终点，刻号区间为 `(from_tick, to_tick]`。从首个非空场景建造前持续到最后一次采样后，包含所有批次、热拔插、显示、截图、自动存档及刻间调度；不包含启动、初始空场和关服。帧按回调到达时所属阶段计数，跨阶段不重置上一帧时间。第十二阶段起在 `ticks.csv` 写入 `pre_ns`，并从首个边界刻的 Pre 起连续检查相邻 Pre。`long_frames`、`long_ticks`、`long_posts`、`long_pres` 可能描述同一次卡顿，不应相加。旧版两份文件均无 Pre 时仍按原三项检查，不能混用新旧时钟。
 
 ### 分批搭建与峰值检查
 
