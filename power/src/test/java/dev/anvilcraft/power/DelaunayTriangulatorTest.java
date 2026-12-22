@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
@@ -22,6 +23,59 @@ class DelaunayTriangulatorTest {
         this.checkGrid(4, 5, 1);
         this.checkGrid(1, 5, 4);
         this.checkGrid(4, 3, 3);
+    }
+
+    @Test
+    void recycledTetrahedraAgreeWithExhaustiveEmptyBalls() {
+        var random = new Random(153);
+        for (int run = 0; run < 30; run++) {
+            var sites = new ArrayList<>(List.of(new Vec3(-4, -4, -4), new Vec3(-4, 4, 4), new Vec3(4, -4, 4), new Vec3(4, 4, -4)));
+            for (int i = 0; i < 12; i++) {
+                sites.add(new Vec3(random.nextDouble(-1, 1), random.nextDouble(-1, 1), random.nextDouble(-1, 1)));
+            }
+            sites.sort(Comparator.comparingDouble(Vec3::x).thenComparingDouble(Vec3::y).thenComparingDouble(Vec3::z));
+            var expected = new HashSet<LineSegment>();
+            for (int a = 0; a < sites.size(); a++) {
+                for (int b = a + 1; b < sites.size(); b++) {
+                    for (int c = b + 1; c < sites.size(); c++) {
+                        for (int d = c + 1; d < sites.size(); d++) {
+                            var corners = List.of(sites.get(a), sites.get(b), sites.get(c), sites.get(d));
+                            if (emptyBall(sites, corners)) {
+                                for (int i = 0; i < 4; i++) {
+                                    for (int j = i + 1; j < 4; j++) {
+                                        expected.add(new LineSegment(corners.get(i), corners.get(j)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Collections.shuffle(sites, random);
+            var actual = DelaunayTriangulator.candidates(sites);
+            assertEquals(expected.size(), actual.size());
+            assertEquals(expected, new HashSet<>(actual));
+        }
+    }
+
+    private static boolean emptyBall(List<Vec3> sites, List<Vec3> corners) {
+        Vec3 p = corners.getFirst();
+        Vec3 x = corners.get(1).subtract(p);
+        Vec3 y = corners.get(2).subtract(p);
+        Vec3 z = corners.get(3).subtract(p);
+        double det = x.dot(y.cross(z));
+        if (Math.abs(det) < 1e-12) {
+            return false;
+        }
+        Vec3 offset = y.cross(z).scale(x.lengthSqr()).add(z.cross(x).scale(y.lengthSqr()))
+            .add(x.cross(y).scale(z.lengthSqr())).scale(0.5 / det);
+        Vec3 center = p.add(offset);
+        for (Vec3 site : sites) {
+            if (!corners.contains(site) && site.distanceToSqr(center) < offset.lengthSqr()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void checkGrid(int nx, int ny, int nz) {

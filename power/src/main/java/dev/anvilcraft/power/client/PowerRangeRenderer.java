@@ -100,14 +100,15 @@ public final class PowerRangeRenderer {
                 continue;
             }
             GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
-            if (!entry.getValue().isEmpty()) {
-                surfaces.add(grid.surfaces(entry.getValue(), deficits.contains(id)));
-            }
+            // 先投递后台任务，使首份剖分与渲染线程的空间树构建重叠。
             if (relays.containsKey(id)) {
                 grids.add(grid.lines(relays.get(id), gameTime));
                 age = Math.max(age, grid.tracked.age(gameTime));
             } else {
                 grid.tracked.reset();
+            }
+            if (!entry.getValue().isEmpty()) {
+                surfaces.add(grid.surfaces(entry.getValue(), deficits.contains(id)));
             }
         }
         return new PowerRangeFrame(grids, phase(gameTime, partialTick), surfaces, age);

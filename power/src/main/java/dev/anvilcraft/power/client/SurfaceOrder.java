@@ -96,18 +96,29 @@ final class SurfaceOrder {
         if (end - from < 2) {
             return;
         }
-        Vec3 low = this.anchors[this.order[from]];
-        Vec3 high = low;
+        Vec3 origin = this.anchors[this.order[from]];
+        double x0 = origin.x;
+        double x1 = origin.x;
+        double y0 = origin.y;
+        double y1 = origin.y;
+        double z0 = origin.z;
+        double z1 = origin.z;
         for (int i = from + 1; i < end; i++) {
             Vec3 p = this.anchors[this.order[i]];
-            low = new Vec3(Math.min(low.x, p.x), Math.min(low.y, p.y), Math.min(low.z, p.z));
-            high = new Vec3(Math.max(high.x, p.x), Math.max(high.y, p.y), Math.max(high.z, p.z));
+            x0 = Math.min(x0, p.x);
+            x1 = Math.max(x1, p.x);
+            y0 = Math.min(y0, p.y);
+            y1 = Math.max(y1, p.y);
+            z0 = Math.min(z0, p.z);
+            z1 = Math.max(z1, p.z);
         }
-        Vec3 extent = high.subtract(low);
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double dz = z1 - z0;
         int mid = (from + end) / 2;
-        if (extent.x >= extent.z && extent.x >= extent.y) {
+        if (dx >= dz && dx >= dy) {
             IntArrays.quickSort(this.order, from, end, (a, b) -> Double.compare(this.anchors[a].x, this.anchors[b].x));
-        } else if (extent.z >= extent.y) {
+        } else if (dz >= dy) {
             this.axes[mid] = 2;
             IntArrays.quickSort(this.order, from, end, (a, b) -> Double.compare(this.anchors[a].z, this.anchors[b].z));
         } else {

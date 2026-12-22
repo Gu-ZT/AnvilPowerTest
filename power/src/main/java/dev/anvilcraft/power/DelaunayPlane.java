@@ -9,11 +9,12 @@ import java.util.List;
 /// 真正的二维空腔。将世界字典序的首个变化轴投到平面，保持插入顺序及共圆时的对角线规则。
 final class DelaunayPlane {
     private static final int SUPER_VERTICES = 3;
-    private final List<Vec3> points = new ArrayList<>();
+    private final List<Vec3> points;
     private final List<DelaunayTriangle> active = new ArrayList<>();
     private final DelaunayEdges edges;
 
     DelaunayPlane(List<Vec3> centers, Vec3 normal) {
+        this.points = new ArrayList<>(centers.size() + SUPER_VERTICES);
         this.edges = new DelaunayEdges(centers, SUPER_VERTICES);
         Vec3 origin = centers.getFirst();
         Vec3 axis = origin.x == centers.getLast().x ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
