@@ -29,17 +29,22 @@ const rows = stages.map(s => {
         x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
         x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
     const frame = times(f, 'frame_ns'), tick = times(t, 'tick_ns');
+    const peak = t.reduce((a,b) => a.tick_ns >= b.tick_ns ? a : b);
     const seconds = (s.end_ns - s.start_ns) / 1e9;
     const fps = f.length / seconds, tps = (t.length - 1) * 1e9 / (t.at(-1).end_ns - t[0].end_ns);
     const steady = fps >= 60 && tps >= 19.95 && p(frame, .99) <= 33 && p(tick, .99) <= 50;
+    const hot = Math.max(s.first_frame_ns, s.warm_max_ns, s.detach_ns, s.attach_ns) < 100e6;
     return {stage:s.stage, n:s.n, layers:s.layers, movers:s.movers, pitch:s.pitch, display:s.display, seconds:fmt(seconds),
         frames:f.length, fps:fmt(fps), frame_p95:fmt(p(frame,.95)), frame_p99:fmt(p(frame,.99)), frame_max:fmt(frame.at(-1)),
         extract_ms:fmt(mean(times(f,'extract_ns'))), ticks:t.length, tps:fmt(tps), mspt:fmt(mean(tick)),
         tick_p95:fmt(p(tick,.95)), tick_p99:fmt(p(tick,.99)), tick_max:fmt(tick.at(-1)), move_ms:fmt(mean(times(t,'move_ns'))),
+        tick_over50:tick.filter(x => x > 50).length, tick_over100:tick.filter(x => x >= 100).length,
+        peak_tick:peak.server_tick ?? '', peak_move_ms:peak.move_ns/1e6, move_max:fmt(times(t,'move_ns').at(-1)),
         edges_min:edges[0], edges_max:edges.at(-1), age_p99:p(ages,.99), age_max:ages.at(-1),
         initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6,
         host_ms:s.host_ns/1e6, commit_ms:(s.setup_ns - s.host_ns)/1e6, detach_ms:s.detach_ns/1e6, attach_ms:s.attach_ns/1e6,
-        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid, steady:valid && steady};
+        warm_max_ms:s.warm_max_ns/1e6, links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid,
+        steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : ''};
 });
 const columns = Object.keys(rows[0]);
 const write = (name, lines) => fs.writeFileSync(path.join(root, '..', name), lines.join('\n') + '\n');

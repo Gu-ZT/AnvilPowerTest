@@ -36,6 +36,7 @@ neoForge.runs.create('perfClient') {
     if (project.hasProperty('perf.jfr')) {
         jvmArgument "-XX:StartFlightRecording=filename=${new File(work, 'game.jfr')},settings=profile,dumponexit=true"
     }
+    jvmArgument '-Xlog:gc,safepoint:file=perf-jvm.log:uptime,level,tags'
     jvmArgument '-Xmx3200m'
     jvmArgument '-Xms768m'
     programArguments.addAll('--width', '1280', '--height', '720')

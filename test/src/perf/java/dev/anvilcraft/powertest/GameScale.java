@@ -25,6 +25,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -37,6 +39,8 @@ import java.util.Set;
 /// Only loaded by runPerfClient. Server owns devices, render thread owns samples; active/request hand off phases.
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
 public final class GameScale {
+    private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
+    private static long cpuStart;
     private static final List<PerfScene> SCENES = PerfScene.scenes();
     private static final List<PowerDrone> DRONES = new ArrayList<>();
     private static final Set<BlockPos> BLOCKS = new HashSet<>();
@@ -151,6 +155,7 @@ public final class GameScale {
 
     @SubscribeEvent
     public static void pre(ServerTickEvent.Pre event) {
+        cpuStart = CPU.isCurrentThreadCpuTimeSupported() ? CPU.getCurrentThreadCpuTime() : 0;
         moves = 0;
         moveTime = 0;
         if (MixedProbe.ENABLED && active > 0) {
@@ -234,7 +239,9 @@ public final class GameScale {
             ticks.println(serverStage + "," + System.nanoTime() + "," + duration + "," + moves + "," + moveTime
                 + "," + server.getTickCount());
             if (duration >= 100_000_000L) {
-                System.out.println("PERF SPIKE tick=" + server.getTickCount() + " total=" + duration / 1e6 + " move=" + moveTime / 1e6);
+                long cpu = cpuStart == 0 ? 0 : CPU.getCurrentThreadCpuTime() - cpuStart;
+                System.out.println("PERF SPIKE tick=" + server.getTickCount() + " total=" + duration / 1e6 + " move=" + moveTime / 1e6
+                    + " cpu=" + cpu / 1e6 + " uptime=" + ManagementFactory.getRuntimeMXBean().getUptime());
             }
         }
     }
@@ -382,6 +389,10 @@ public final class GameScale {
             start = 0;
             samples = 0;
             return;
+        }
+        if (interval >= 100_000_000L && start != 0) {
+            System.out.println("PERF LONG FRAME stage=" + id + " total=" + interval / 1e6 + " extract=" + extractTime / 1e6
+                + " uptime=" + ManagementFactory.getRuntimeMXBean().getUptime());
         }
         if (!captured && id > 0) {
             warmMax = Math.max(warmMax, interval);
