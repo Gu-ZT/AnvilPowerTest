@@ -25,7 +25,12 @@ const rows = stages.map(s => {
     const shell = ['shell', 'full'].includes(s.display);
     const edges = f.map(x => x.edges).sort((a,b) => a - b);
     const ages = f.map(x => x.age).sort((a,b) => a - b);
-    const valid = s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
+    // Earlier raw traces did not record subpasses; never infer their graphics mode from options.txt.
+    const passes = s.oit === 'true' ? 3 : 0;
+    const subpasses = f.map(x => x.oit_passes).sort((a,b) => a - b);
+    const stageMatches = s.oit === undefined ? f.every(x => x.oit_passes === undefined) :
+        ['true', 'false'].includes(s.oit) && f.every(x => x.oit_passes === passes);
+    const valid = stageMatches && s.throttle === 'NONE' && t.every(x => x.moves === s.movers) && f.every(x =>
         x.tracked === s.n && x.width === 1280 && x.height === 720 && x.iconified === 'false' &&
         x.visible === (s.display === 'off' ? 0 : s.n) && x.links === (lines ? s.n - (s.boxes || 0) : 0) &&
         x.surfaces === (shell ? s.n : 0) && (lines && s.n > 1 ? x.edges > 0 : x.edges === 0));
@@ -47,7 +52,10 @@ const rows = stages.map(s => {
         initial_ms:s.initial_ns/1e6, first_frame_ms:s.first_frame_ns/1e6, setup_ms:s.setup_ns/1e6,
         host_ms:s.host_ns/1e6, commit_ms:(s.setup_ns - s.host_ns)/1e6, detach_ms:s.detach_ns/1e6, attach_ms:s.attach_ns/1e6,
         warm_max_ms:s.warm_max_ns/1e6, warm_tick_ms:warmTick/1e6, warm_move_ms:warmMove/1e6,
-        links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, valid,
+        links_ready_ms:s.links_ready_ns/1e6, boxes:s.boxes || 0, oit:s.oit ?? '',
+        oit_passes_min:subpasses[0] ?? '',
+        oit_passes_max:subpasses.at(-1) ?? '',
+        first_links:lines && s.n > 1 ? valid && s.links_ready_ns > 0 && s.links_ready_ns < 100e6 : '', valid,
         steady:valid && steady, hot_switch:s.attach_ns > 0 ? valid && hot : ''};
 });
 const columns = Object.keys(rows[0]);

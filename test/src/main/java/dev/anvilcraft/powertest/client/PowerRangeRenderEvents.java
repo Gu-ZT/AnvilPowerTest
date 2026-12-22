@@ -8,6 +8,7 @@ import dev.anvilcraft.power.client.RelayPoint;
 import dev.anvilcraft.powertest.AnvilPowerTest;
 import dev.anvilcraft.powertest.GridView;
 import dev.anvilcraft.powertest.RangeSource;
+import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.context.ContextKey;
 import net.neoforged.api.distmarker.Dist;
@@ -21,6 +22,7 @@ import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +40,7 @@ public final class PowerRangeRenderEvents {
     public static int emittedLinks;
     public static long linkAge;
     public static int drawnRanges;
+    private static final EnumSet<OitStage> STAGES = EnumSet.noneOf(OitStage.class);
     public static int oitPasses;
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
@@ -48,6 +51,7 @@ public final class PowerRangeRenderEvents {
     public static void extract(ExtractLevelRenderStateEvent event) {
         emittedLinks = 0;
         drawnRanges = 0;
+        STAGES.clear();
         oitPasses = 0;
         linkAge = 0;
         if (!showRanges && !showLinks) {
@@ -123,8 +127,10 @@ public final class PowerRangeRenderEvents {
     @SubscribeEvent
     public static void improved(RenderLevelStageEvent.OitTranslucent event) {
         if (ANALYTIC) {
-            drawnRanges = PIPELINE.draw(event.getRenderPass(), event.getOitStage());
-            oitPasses++;
+            int drawn = PIPELINE.draw(event.getRenderPass(), event.getOitStage());
+            drawnRanges = STAGES.isEmpty() ? drawn : Math.min(drawnRanges, drawn);
+            STAGES.add(event.getOitStage());
+            oitPasses = STAGES.size();
         }
     }
 

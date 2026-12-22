@@ -120,10 +120,11 @@ public final class GameScale {
                 moveTime += System.nanoTime() - before;
                 moves++;
             };
-            frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,width,height,iconified,edges,surfaces,age");
+            frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,"
+                + "width,height,iconified,edges,surfaces,age,oit_passes");
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
-                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes");
+                + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit");
             String world = "Perf-" + System.currentTimeMillis();
             var settings = new LevelSettings(world, GameType.CREATIVE,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false), true, WorldDataConfiguration.DEFAULT);
@@ -416,14 +417,14 @@ public final class GameScale {
         var w = mc.getWindow();
         frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
             + w.getWidth() + "," + w.getHeight() + "," + w.isIconified() + "," + PowerRangeRenderEvents.emittedLinks + ","
-            + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge);
+            + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge + "," + PowerRangeRenderEvents.oitPasses);
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
             String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
                 + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
                 + mc.getFramerateLimitTracker().getThrottleReason() + "," + hostTime + "," + detachTime + "," + attachTime + ","
-                + warmMax + "," + linksReady + "," + MixedProbe.boxes(scene.count());
+                + warmMax + "," + linksReady + "," + MixedProbe.boxes(scene.count()) + "," + Boolean.getBoolean("power.oit");
             System.out.println("PERF DRAW " + id + " oit=" + mc.options.improvedTransparency().get()
                 + " passes=" + PowerRangeRenderEvents.oitPasses + " preset=" + mc.options.graphicsPreset().get()
                 + " vsync=" + mc.options.enableVsync().get());
