@@ -14,6 +14,7 @@ public final class PowerPort implements AutoCloseable {
     private final long id;
     private final PowerNetworkListener listener;
     final AdjacentPorts neighbors = new AdjacentPorts();
+    int bucketSlot = -1;
     boolean pendingSearch;
     boolean reindex;
     private boolean adjacent;
@@ -144,30 +145,33 @@ public final class PowerPort implements AutoCloseable {
     }
 
     // 仅在一次同步更新内使用两个标记。删去的每条边若仍有一个公共邻居，就有替代路径。
-    boolean replaceNeighbors(List<PowerPort> next) {
+    EdgeChange replaceNeighbors(List<PowerPort> next) {
         for (PowerPort other : next) {
             other.touching = true;
         }
-        boolean connected = true;
+        EdgeChange change = EdgeChange.LOCAL;
         for (int i = this.neighbors.size() - 1; i >= 0; i--) {
             PowerPort other = this.neighbors.get(i);
             if (other.touching) {
                 other.adjacent = true;
             } else {
                 this.neighbors.cut(i);
-                if (connected && !other.hasWitness()) {
-                    connected = false;
+                if (change != EdgeChange.REBUILD && !other.hasWitness()) {
+                    change = EdgeChange.REBUILD;
                 }
             }
         }
         for (PowerPort other : next) {
             if (!other.adjacent) {
                 AdjacentPorts.link(this, other);
+                if (change == EdgeChange.LOCAL && other.grid != this.grid) {
+                    change = EdgeChange.MERGE;
+                }
             }
             other.touching = false;
             other.adjacent = false;
         }
-        return connected;
+        return change;
     }
 
     // 从最近邻的星形子图向外扩张。只沿确实存在、且不经过待移除端口的边作证。

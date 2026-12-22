@@ -33,7 +33,7 @@ public final class PowerNetwork {
             return this.active.connect(range, power, listener);
         }
         PowerPort port = this.create(range, power, listener);
-        this.index.insert(port);
+        this.index.insert(port, null);
         this.join(port, Power.IDLE);
         this.dispatch();
         return port;
@@ -103,12 +103,7 @@ public final class PowerNetwork {
                 port.apply(pending);
                 affected.add(port);
                 if (port.reindex) {
-                    this.index.insert(port);
-                    for (PowerPort other : port.neighbors) {
-                        if (other.grid() != PowerGrid.DETACHED) {
-                            grids.add(other.grid());
-                        }
-                    }
+                    this.index.insert(port, grids);
                 }
             }
             port.reindex = false;
@@ -134,7 +129,8 @@ public final class PowerNetwork {
     void onPortUpdated(PowerPort port, PowerRange previousRange, Power previousPower) {
         if (!port.range().equals(previousRange)) {
             this.index.move(port, previousRange);
-            if (!this.index.refresh(port)) {
+            EdgeChange change = this.index.refresh(port);
+            if (change == EdgeChange.REBUILD) {
                 Set<PowerPort> affected = new LinkedHashSet<>(port.grid().members);
                 for (PowerPort neighbor : port.neighbors) {
                     if (!affected.contains(neighbor)) {
@@ -145,12 +141,10 @@ public final class PowerNetwork {
                 this.dispatch();
                 return;
             }
-            for (PowerPort other : port.neighbors) {
-                if (other.grid() != port.grid()) {
-                    this.join(port, previousPower);
-                    this.dispatch();
-                    return;
-                }
+            if (change == EdgeChange.MERGE) {
+                this.join(port, previousPower);
+                this.dispatch();
+                return;
             }
         }
         Power power = port.power();
@@ -253,7 +247,8 @@ public final class PowerNetwork {
             id = Math.min(id, port.id());
             generation += port.power().generation();
             demand += port.power().demand();
-            for (PowerPort neighbor : port.neighbors) {
+            for (int i = 0; i < port.neighbors.size(); i++) {
+                PowerPort neighbor = port.neighbors.get(i);
                 if (neighbor.pendingSearch) {
                     neighbor.pendingSearch = false;
                     queue.addLast(neighbor);

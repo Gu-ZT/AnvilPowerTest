@@ -36,12 +36,16 @@ final class AdjacentPorts extends AbstractList<PowerPort> implements RandomAcces
         b.neighbors.append(a, slot);
     }
 
-    private void append(PowerPort other, int index) {
-        if (this.count == this.entries.length) {
-            int next = Math.max(4, this.count + this.count / 2);
+    void reserve(int capacity) {
+        if (capacity > this.entries.length) {
+            int next = Math.max(capacity, Math.max(4, this.count + this.count / 2));
             this.entries = Arrays.copyOf(this.entries, next);
             this.reverse = Arrays.copyOf(this.reverse, next);
         }
+    }
+
+    private void append(PowerPort other, int index) {
+        this.reserve(this.count + 1);
         this.entries[this.count] = other;
         this.reverse[this.count++] = index;
     }

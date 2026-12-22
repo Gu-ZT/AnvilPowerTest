@@ -46,7 +46,14 @@ public record Sphere(Vec3 center, double radius) implements PowerRange {
     }
 
     boolean overlaps(Sphere other) {
-        double distance = this.radius + other.radius;
-        return this.center.distanceToSqr(other.center) < distance * distance;
+        return this.overlaps(other.center.x, other.center.y, other.center.z, other.radius);
+    }
+
+    boolean overlaps(double x, double y, double z, double radius) {
+        double dx = this.center.x - x;
+        double dy = this.center.y - y;
+        double dz = this.center.z - z;
+        double distance = this.radius + radius;
+        return dx * dx + dy * dy + dz * dz < distance * distance;
     }
 }

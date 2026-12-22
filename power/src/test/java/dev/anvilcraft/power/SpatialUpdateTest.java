@@ -77,6 +77,30 @@ class SpatialUpdateTest {
         }
     }
 
+    @Test
+    void packedSlotsFollowSwapsSameCellResizesAndShapeChanges() {
+        var network = new PowerNetwork();
+        PowerNetworkListener silent = (port, before, after) -> {};
+        var first = network.connect(new Sphere(Vec3.ZERO, 2), Power.IDLE, silent);
+        var moved = network.connect(new Sphere(new Vec3(3.8, 0, 0), 2), Power.IDLE, silent);
+        first.close();
+        moved.moveTo(new Vec3(1, 0, 0));
+        var probe = network.connect(new Sphere(new Vec3(-2.5, 0, 0), 2), Power.IDLE, silent);
+        assertEquals(2, probe.state().size());
+        moved.update(new Sphere(moved.position(), 1.5), Power.IDLE);
+        probe.moveTo(new Vec3(-2.6, 0, 0));
+        assertEquals(1, probe.state().size());
+        moved.update(OrientedBox.cube(moved.position(), 2), Power.IDLE);
+        probe.moveTo(new Vec3(-2.9, 0, 0));
+        assertEquals(2, probe.state().size());
+        moved.update(new Sphere(moved.position(), 1.5), Power.IDLE);
+        probe.moveTo(new Vec3(-2.5, 0, 0));
+        assertEquals(1, probe.state().size());
+        assertEquals(Set.of(moved.state(), probe.state()), network.at(new Vec3(-0.5, 0, 0)));
+        probe.moveTo(new Vec3(-2.49, 0, 0));
+        assertEquals(2, probe.state().size());
+    }
+
     private static PowerRange shape(Random random) {
         Vec3 center = new Vec3(random.nextInt(-80, 80), random.nextInt(-12, 12), random.nextInt(-80, 80));
         if (random.nextBoolean()) {
