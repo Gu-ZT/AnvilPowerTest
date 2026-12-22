@@ -11,6 +11,7 @@ function read(name) {
     });
 }
 const stages = read('stages'), frames = read('frames'), ticks = read('ticks');
+if (frames[0]?.audit !== undefined) throw Error('Diagnostic windows are not acceptance data. Use audit.cjs.');
 const fmt = x => Number(x.toFixed(4));
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 const p = (a, q) => a[Math.ceil(a.length * q) - 1];

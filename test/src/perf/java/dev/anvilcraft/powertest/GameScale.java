@@ -22,6 +22,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.io.IOException;
@@ -109,6 +110,9 @@ public final class GameScale {
             if (PerfTrace.ENABLED) {
                 PerfTrace.open();
             }
+            if (FrameAudit.ENABLED) {
+                NeoForge.EVENT_BUS.register(FrameAudit.class);
+            }
             if (ChunkProbe.ENABLED) {
                 ChunkProbe.begin();
             }
@@ -128,7 +132,8 @@ public final class GameScale {
                 moves++;
             };
             frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,"
-                + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches");
+                + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches"
+                + (FrameAudit.ENABLED ? ",window,audit,verify_ns,submit_ns" : ""));
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
                 + "initial_ns,first_frame_ns,setup_ns,throttle,host_ns,detach_ns,attach_ns,warm_max_ns,links_ready_ns,boxes,oit");
@@ -369,6 +374,9 @@ public final class GameScale {
         }
         PowerRangeRenderEvents.showLinks = mode.equals("full") || mode.equals("links");
         PowerRangeRenderEvents.showRanges = mode.equals("full") || mode.equals("shell");
+        if (FrameAudit.ENABLED) {
+            FrameAudit.start(last, start);
+        }
         var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
         tracked = sources.size();
         final GridState grid = expected;
@@ -376,7 +384,8 @@ public final class GameScale {
         mismatches = 0;
         visible = 0;
         links = 0;
-        if (!mode.equals("off")) {
+        boolean checkViews = !FrameAudit.ENABLED || FrameAudit.checkViews();
+        if (!mode.equals("off") && (!FrameAudit.ENABLED || FrameAudit.scan())) {
             for (RangeSource source : sources) {
                 GridView view = source.view();
                 if (ChunkProbe.ENABLED) {
@@ -387,7 +396,7 @@ public final class GameScale {
                         || (view.gridId() == 0 && !ChunkProbe.CONTROL)) {
                         displayedGrid = -1;
                     }
-                } else if (view.gridId() != grid.id() || view.deficit() != (grid.balance() < 0) || view.lit()) {
+                } else if (checkViews && (view.gridId() != grid.id() || view.deficit() != (grid.balance() < 0) || view.lit())) {
                     // 稳态场景只有中继和关闭的发电机，缺电的混合场另有一个不显示范围的灯。
                     mismatches++;
                 }
@@ -400,6 +409,9 @@ public final class GameScale {
             }
         }
         extractStart = System.nanoTime();
+        if (FrameAudit.ENABLED) {
+            FrameAudit.scanned(extractStart);
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -459,7 +471,7 @@ public final class GameScale {
         frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
             + w.getWidth() + "," + w.getHeight() + "," + w.isIconified() + "," + PowerRangeRenderEvents.emittedLinks + ","
             + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge + "," + PowerRangeRenderEvents.oitPasses
-            + "," + mismatches);
+            + "," + mismatches + (FrameAudit.ENABLED ? FrameAudit.sample() : ""));
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
