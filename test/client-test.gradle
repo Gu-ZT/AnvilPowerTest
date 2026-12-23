@@ -1,0 +1,56 @@
+// Only this run loads the command driver. Never give the test client access to the live saves directory.
+sourceSets {
+    clientTest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+def debugHarness = neoForge.mods.create('clientTestHarness') {
+    sourceSet sourceSets.main
+    sourceSet project(':power').sourceSets.main
+    sourceSet sourceSets.clientTest
+}
+def game = layout.buildDirectory.dir('client-test/run').get().asFile
+def world = file('run-26.4.1/saves/New World')
+def prepareReplay = tasks.register('prepareClientReplay', Sync) {
+    // The integrated server writes the copy during shutdown. Never replay its last saved state.
+    outputs.upToDateWhen { false }
+    from(world) {
+        into 'saves/replay'
+        exclude 'session.lock'
+    }
+    from('src/perf/options.txt') {
+        filter { line ->
+            if (line.startsWith('renderDistance:')) return 'renderDistance:16'
+            if (line.startsWith('simulationDistance:')) return 'simulationDistance:12'
+            if (line.startsWith('overrideWidth:')) return 'overrideWidth:1920'
+            if (line.startsWith('overrideHeight:')) return 'overrideHeight:1009'
+            return line
+        }
+    }
+    into game
+    doFirst {
+        if (!new File(world, 'level.dat').isFile()) throw new GradleException("Missing replay world: $world")
+    }
+}
+neoForge.runs.create('clientTest') {
+    client()
+    loadedMods.set([debugHarness])
+    sourceSet = sourceSets.clientTest
+    gameDirectory = game
+    programArguments.addAll('--width', '1920', '--height', '1009')
+    taskBefore prepareReplay
+    jvmArgument '-Xlog:gc,safepoint:file=client-test-jvm.log:time,uptime,level,tags'
+    systemProperty 'power.replay', game.absolutePath
+    systemProperty 'power.oit', project.findProperty('clientTest.oit') ?: 'false'
+    if (project.hasProperty('clientTest.culling')) systemProperty 'power.culling', project.property('clientTest.culling')
+}
+// Closing the game early can return exit code 0. Check the marker from this run as well.
+tasks.named('runClientTest') {
+    doLast {
+        def log = new File(game, 'logs/latest.log').getText('UTF-8')
+        if (log.count('ANVILPOWER_CLIENT_TEST_PASS remote-range-debug') != 1 || log.contains('ANVILPOWER_CLIENT_TEST_FAIL')) {
+            throw new GradleException("Replay did not complete: $game/logs/latest.log")
+        }
+    }
+}

@@ -159,9 +159,11 @@ network.batch(batch -> {
 
 ## 客户端可见性与线程边界
 
-客户端范围显示默认使用视锥剔除；实验压测可通过 `-Pperf.culling=off|frustum|links|occlusion` 做 A/B。`links` 在三角化后按整段筛选，`occlusion` 检查近处实心方块层上的范围投影，两项均不默认启用。复测及限制见[第十六阶段报告](docs/perf/2026-12-23-phase16/README.md)。大网连线剖分使用有界后台线程，[额外并行投影实验](docs/perf/2026-12-23-phase17/README.md)因双层网 P99 退化而未启用；服务端电网拓扑、功率结算和事件通知仍保持世界线程顺序，不用线程并行化伪造 TPS 收益。
+客户端范围显示默认使用视锥剔除；实验压测可通过 `-Pperf.culling=off|frustum|links|occlusion` 做 A/B。`frustum` 和 `links` 均在候选连线超过 512 条时按整段筛选，不改变三角化端点。`occlusion` 额外检查近处实心方块层上的范围投影，默认不启用。复测及限制见[第十六阶段报告](docs/perf/2026-12-23-phase16/README.md)。大网连线剖分使用有界后台线程，[额外并行投影实验](docs/perf/2026-12-23-phase17/README.md)因双层网 P99 退化而未启用；服务端电网拓扑、功率结算和事件通知仍保持世界线程顺序，不用线程并行化伪造 TPS 收益。
 
 密集连线近景的主要开销可能来自重叠的范围外壳。邻球不足时扩大搜索范围，分别投影球面的两个可见部分；当外包盒跨过相机平面时，只把无法约束的方向扩展到视口边缘。`./gradlew.bat :test:runPerfClient :test:perfVerifyNear -Pperf.suite=near` 在同一张网中分开测试连线和外壳，详见[近景报告与复测](docs/perf/2026-12-23-near/README.md)。
+
+密集运动中继按球半径更新邻居缓存，优先查找球心一侧的裁剪候选。局部邻居表填满时扩大候选表，不按距离丢弃整个范围或限制连线总数。普通透明外壳只测试、不写入场景深度，防止近处外壳遮掉远网。详见[存档重放与远网回归](docs/perf/remote-range/README.md)。
 
 开启原版视角摇晃时，解析管线从实际投影矩阵恢复射线原点和方向，命中后回到相机相对坐标处理深度、裁剪与条纹。可用 `./gradlew.bat :test:runPerfClient :test:perfVerifyBobbing -Pperf.suite=bobbing` 对比静止和固定步态的实机截图，追加 `-Pperf.oit=true` 验证改进透明度。详见[视角摇晃回归](docs/perf/2026-12-23-bobbing/README.md)。
 
@@ -181,5 +183,6 @@ network.batch(batch -> {
 
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。
 - `./gradlew.bat build`：编译两个模块、运行库单元测试并打包。测试覆盖相交边界、随机移动对照、拆并网、回调重入、并集外壳与局部缓存、远坐标条纹、分层着色、乱序网格的对角线和连线端点移动。
+- `./gradlew.bat :test:runClientTest --debug-jvm`：在 `test/build/client-test/run` 重放本地 `New World` 的副本；需要对应的压力存档和 [JDB 连接](docs/perf/remote-range/README.md)。独立测试代码不进发布包。
 - `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、显示快照隔离、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
 - `./gradlew.bat :test:runData :test:prepareClientRun`：加载数据环境、准备客户端资源与启动参数。实际显示效果需用 `:test:runClient` 进入世界观察。

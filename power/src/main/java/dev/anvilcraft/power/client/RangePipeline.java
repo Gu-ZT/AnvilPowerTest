@@ -66,6 +66,7 @@ public final class RangePipeline implements AutoCloseable {
         var builder = RenderPipeline.builder().withVertexShader(shader).withFragmentShader(shader)
             .withBindGroupLayout(BindGroupLayouts.PROJECTION).withBindGroupLayout(BindGroupLayouts.GLOBALS)
             .withBindGroupLayout(data).withCull(false).withPrimitiveTopology(PrimitiveTopology.TRIANGLES);
+        // 只与不透明场景比较深度。近处外壳若写深度，后提交的远端电网即使通过视锥也会完全消失。
         return RenderPipelines.finishDynamicPipeline(builder, shader, true, stage,
             classic -> classic.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                 .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false)), null, null, null);
@@ -76,7 +77,6 @@ public final class RangePipeline implements AutoCloseable {
     /// @param frame 从 [PowerRangeRenderer#extractAnalytic] 获得的快照
     /// @param camera 本帧提取的相机状态
     public void prepare(PowerRangeFrame frame, CameraRenderState camera) {
-        Vec3 renderOrigin = renderOrigin(camera.pos);
         int surfaceCount = 0;
         for (var batch : frame.surfaces) {
             surfaceCount += batch.ranges().size();
@@ -89,6 +89,7 @@ public final class RangePipeline implements AutoCloseable {
             this.origin = null;
             return;
         }
+        Vec3 renderOrigin = renderOrigin(camera.pos);
         int bytes = SurfaceWriter.bytes(surfaceCount);
         boolean rebuild = this.storage == null || this.origin == null || !this.origin.equals(renderOrigin)
             || !this.sameGeometry(frame.surfaces);
@@ -160,6 +161,7 @@ public final class RangePipeline implements AutoCloseable {
         }
         return true;
     }
+
     // 按本帧大网的顺序借用工作区。相邻帧的批次可换序，命中条件只依赖代理的边界和树形。
     private SurfaceCandidates candidates(int slot, int size) {
         if (slot == this.candidates.size()) {
