@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 
-/// 以 RGBA32F 编排：四个头部向量，每体七个向量，每个深度优先树节点两个向量。
+/// 以 RGBA32F 编排：四个头部向量，每体七个原点相对向量，每个深度优先树节点两个原点相对向量。
 /// 叶节点以负数编码体下标，内部节点记录不命中时的下一个节点，片元着色器无需栈。
 final class SurfaceWriter {
     static final int STRIDE = 7;
@@ -19,15 +19,15 @@ final class SurfaceWriter {
     private final int[] indirect = new int[MAX_LOCAL];
     private int local;
     private final ByteBuffer buffer;
-    private final Vec3 camera;
+    private final Vec3 origin;
     private int body;
     private int cursor;
     private int limit;
     private int root;
 
-    SurfaceWriter(ByteBuffer buffer, Vec3 camera, int count) {
+    SurfaceWriter(ByteBuffer buffer, Vec3 origin, int count) {
         this.buffer = buffer;
-        this.camera = camera;
+        this.origin = origin;
         this.cursor = 4 + STRIDE * count;
         this.local = this.cursor + 4 * count;
     }
@@ -256,12 +256,12 @@ final class SurfaceWriter {
     }
 
     private void bounds(int index, double x, double y, double z, double u, double v, double w) {
-        this.row(index, x - this.camera.x, y - this.camera.y, z - this.camera.z, 0);
-        this.row(index + 1, u - this.camera.x, v - this.camera.y, w - this.camera.z, 0);
+        this.row(index, x - this.origin.x, y - this.origin.y, z - this.origin.z, 0);
+        this.row(index + 1, u - this.origin.x, v - this.origin.y, w - this.origin.z, 0);
     }
 
     private void vector(int index, Vec3 p, double w) {
-        this.row(index, p.x - this.camera.x, p.y - this.camera.y, p.z - this.camera.z, w);
+        this.row(index, p.x - this.origin.x, p.y - this.origin.y, p.z - this.origin.z, w);
     }
 
     private void row(int index, double x, double y, double z, double w) {

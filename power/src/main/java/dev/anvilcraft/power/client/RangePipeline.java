@@ -30,12 +30,17 @@ import java.util.Map;
 
 /// Minecraft 原生管线上的解析外壳绘制器。每个渲染上下文持有一个实例，所有 GPU 操作都在渲染线程执行。
 public final class RangePipeline implements AutoCloseable {
+    private static final int HEADER_BYTES = 4 * 16;
+    private static final double ORIGIN_SIZE = 2048.0;
     private static final RenderPipeline CLASSIC = build(null);
     private static final Map<OitStage, RenderPipeline> OIT = new EnumMap<>(OitStage.class);
     private final List<SurfaceCandidates> candidates = new ArrayList<>();
     private @Nullable GpuBuffer storage;
     private ByteBuffer staging = ByteBuffer.allocate(0);
     private int count;
+    private int geometryBytes;
+    private List<SurfaceBatch> geometry = List.of();
+    private @Nullable Vec3 origin;
     private boolean uploaded;
 
     /// 创建一个惰性分配的绘制器。
@@ -71,15 +76,22 @@ public final class RangePipeline implements AutoCloseable {
     /// @param frame 从 [PowerRangeRenderer#extractAnalytic] 获得的快照
     /// @param camera 本帧提取的相机状态
     public void prepare(PowerRangeFrame frame, CameraRenderState camera) {
-        this.count = 0;
+        Vec3 renderOrigin = renderOrigin(camera.pos);
+        int surfaceCount = 0;
         for (var batch : frame.surfaces) {
-            this.count += batch.ranges().size();
+            surfaceCount += batch.ranges().size();
         }
-        if (this.count == 0) {
+        this.count = surfaceCount;
+        if (surfaceCount == 0) {
             this.candidates.clear();
+            this.geometry = List.of();
+            this.geometryBytes = 0;
+            this.origin = null;
             return;
         }
-        int bytes = SurfaceWriter.bytes(this.count);
+        int bytes = SurfaceWriter.bytes(surfaceCount);
+        boolean rebuild = this.storage == null || this.origin == null || !this.origin.equals(renderOrigin)
+            || !this.sameGeometry(frame.surfaces);
         if (this.storage == null || this.storage.size() < bytes) {
             if (this.storage != null) {
                 this.storage.close();
@@ -88,32 +100,66 @@ public final class RangePipeline implements AutoCloseable {
             this.staging = ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder());
             this.storage = RenderSystem.getDevice().createBuffer(() -> "Power range surfaces",
                 GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER, capacity);
+            rebuild = true;
         }
-        // 先在常规内存中重拟合树，再一次性传到设备本地缓冲，避免每个片元跨总线读取树。
+        // 形状和原点相对空间树可以跨镜头移动复用；每帧只更新相机矩阵、相机偏移和条纹相位。
         var buffer = this.staging.clear().limit(bytes);
         camera.viewRotationMatrix.get(0, buffer);
         Vec3 pos = camera.pos;
+        buffer.putFloat(12, this.count);
+        buffer.putFloat(48, (float) (pos.x - renderOrigin.x));
+        buffer.putFloat(52, (float) (pos.y - renderOrigin.y));
+        buffer.putFloat(56, (float) (pos.z - renderOrigin.z));
         double u = (pos.x + pos.y + pos.z) * 0.65 - frame.phase;
         buffer.putFloat(60, (float) (u - Math.floor(u)));
-        buffer.putFloat(12, this.count);
-        SurfaceWriter writer = new SurfaceWriter(buffer, pos, this.count);
-        int slot = 0;
-        for (var batch : frame.surfaces) {
-            int size = batch.ranges().size();
-            if (size < 128) {
-                writer.write(batch);
-            } else {
-                writer.write(batch, this.candidates(slot++, size));
+        int uploadBytes = HEADER_BYTES;
+        if (rebuild) {
+            // 树和代理边界使用原点相对坐标写入，避免镜头每次移动都重写整张 1--2 MiB 的表。
+            SurfaceWriter writer = new SurfaceWriter(buffer, renderOrigin, this.count);
+            int slot = 0;
+            for (var batch : frame.surfaces) {
+                int size = batch.ranges().size();
+                if (size < 128) {
+                    writer.write(batch);
+                } else {
+                    writer.write(batch, this.candidates(slot++, size));
+                }
             }
+            while (this.candidates.size() > slot) {
+                this.candidates.removeLast();
+            }
+            this.geometry = List.copyOf(frame.surfaces);
+            this.geometryBytes = writer.writtenBytes();
+            this.origin = renderOrigin;
+            uploadBytes = this.geometryBytes;
         }
-        while (this.candidates.size() > slot) {
-            this.candidates.removeLast();
-        }
-        buffer.limit(writer.writtenBytes());
-        RenderSystem.getDevice().createCommandEncoder().writeToBuffer(this.storage.slice(0, buffer.limit()), buffer);
+        buffer.limit(uploadBytes);
+        RenderSystem.getDevice().createCommandEncoder().writeToBuffer(this.storage.slice(0, uploadBytes), buffer);
         this.uploaded = true;
     }
 
+    private static Vec3 renderOrigin(Vec3 position) {
+        return new Vec3(
+            Math.floor(position.x / ORIGIN_SIZE) * ORIGIN_SIZE,
+            Math.floor(position.y / ORIGIN_SIZE) * ORIGIN_SIZE,
+            Math.floor(position.z / ORIGIN_SIZE) * ORIGIN_SIZE
+        );
+    }
+
+    private boolean sameGeometry(List<SurfaceBatch> surfaces) {
+        if (this.geometry.size() != surfaces.size()) {
+            return false;
+        }
+        for (int i = 0; i < surfaces.size(); i++) {
+            SurfaceBatch previous = this.geometry.get(i);
+            SurfaceBatch current = surfaces.get(i);
+            if (previous.rgb() != current.rgb() || previous.deficit() != current.deficit()
+                || !previous.ranges().equals(current.ranges())) {
+                return false;
+            }
+        }
+        return true;
+    }
     // 按本帧大网的顺序借用工作区。相邻帧的批次可换序，命中条件只依赖代理的边界和树形。
     private SurfaceCandidates candidates(int slot, int size) {
         if (slot == this.candidates.size()) {
@@ -154,6 +200,9 @@ public final class RangePipeline implements AutoCloseable {
     public void close() {
         this.finish();
         this.candidates.clear();
+        this.geometry = List.of();
+        this.geometryBytes = 0;
+        this.origin = null;
         if (this.storage != null) {
             this.storage.close();
             this.storage = null;

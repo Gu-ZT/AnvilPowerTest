@@ -32,7 +32,10 @@ public final class PowerDroneRenderer extends EntityRenderer<PowerDrone, PowerDr
     public void extractRenderState(PowerDrone drone, PowerDroneRenderState state, float partialTick) {
         super.extractRenderState(drone, state, partialTick);
         BlockState core = coreState(drone).setValue(BlockStateProperties.LIT, drone.view().lit());
-        this.models.update(state.core, core, DISPLAY);
+        if (!core.equals(state.renderedState)) {
+            this.models.update(state.core, core, DISPLAY);
+            state.renderedState = core;
+        }
     }
 
     private static BlockState coreState(PowerDrone drone) {

@@ -33,6 +33,7 @@ import java.util.Set;
 /// 将当前世界的范围源按电网分组，在提取和提交事件之间传递独立的帧快照。
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
 public final class PowerRangeRenderEvents {
+    private static final int LINK_CULL_THRESHOLD = 512;
     public static boolean showRanges = true;
     public static boolean showLinks = true;
     private static final boolean ANALYTIC = !Boolean.getBoolean("anvilpower.cpuRenderer");
@@ -126,7 +127,7 @@ public final class PowerRangeRenderEvents {
         }
         PowerRangeVisibilityStats stats = VISIBILITY.stats();
         candidateLinks = frame.linkCount();
-        if (VISIBILITY.cullLinks() && stats.frustumRejected() > 0 && candidateLinks > 0) {
+        if (VISIBILITY.cullLinks() && candidateLinks > LINK_CULL_THRESHOLD) {
             var camera = event.getRenderState().cameraRenderState;
             int height = Minecraft.getInstance().getWindow().getHeight();
             // 以远平面每像素的最大世界空间跨度，为 3.5 像素的连线保留额外边距。

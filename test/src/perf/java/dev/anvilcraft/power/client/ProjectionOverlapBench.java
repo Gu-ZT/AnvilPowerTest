@@ -104,7 +104,7 @@ public final class ProjectionOverlapBench {
         } else if (step >= 0) {
             this.busy++;
         }
-        var writer = new SurfaceWriter(this.data, CAMERA, SIZE);
+        var writer = new SurfaceWriter(this.data, Vec3.ZERO, SIZE);
         writer.write(batch, this.candidates);
         this.bytes = writer.writtenBytes();
         if (submitted && this.pending.isDone()) {

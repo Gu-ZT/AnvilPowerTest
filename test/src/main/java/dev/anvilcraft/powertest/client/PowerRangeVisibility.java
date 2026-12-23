@@ -36,7 +36,7 @@ final class PowerRangeVisibility {
     }
 
     boolean cullLinks() {
-        return LINKS.equals(this.mode);
+        return !OFF.equals(this.mode);
     }
 
     boolean keepLinkGroups() {

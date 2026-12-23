@@ -17,9 +17,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SurfaceWriterTest {
     @Test
-    void batchesStaySeparateAndUseCameraRelativeCoordinates() {
-        var camera = new Vec3(28_000_000.25, 40, -22_000_000.375);
-        var center = camera.add(0.25, 0, 0);
+    void batchesStaySeparateAndUseOriginRelativeCoordinates() {
+        var origin = new Vec3(28_000_000, 40, -22_000_000);
+        var center = origin.add(0.5, 0, -0.375);
         var grid = new GridRenderCache(73);
         var input = new ArrayList<PowerRange>();
         input.add(new Sphere(center, 2));
@@ -28,11 +28,11 @@ class SurfaceWriterTest {
         input.clear();
         input.add(new OrientedBox(center, new Vec3(2, 3, 1), new Quaterniond().rotationY(Math.PI / 4)));
         var buffer = ByteBuffer.allocate(SurfaceWriter.bytes(3));
-        var writer = new SurfaceWriter(buffer, camera, 3);
+        var writer = new SurfaceWriter(buffer, origin, 3);
         writer.write(first);
         writer.write(grid.surfaces(input, false));
-        assertEquals(0.25f, buffer.getFloat(4 * 16));
-        assertEquals(0.75f, buffer.getFloat(10 * 16));
+        assertEquals((float) (first.ranges().get(first.order().index(0)).center().x - origin.x), buffer.getFloat(4 * 16));
+        assertEquals((float) (first.ranges().get(first.order().index(1)).center().x - origin.x), buffer.getFloat(11 * 16));
         assertEquals(-1 - PowerRangeRenderer.color(73), buffer.getFloat(5 * 16 + 12));
         assertEquals(1 + PowerRangeRenderer.color(73), buffer.getFloat(19 * 16 + 12));
         assertEquals(25, buffer.getFloat(9 * 16 + 12));

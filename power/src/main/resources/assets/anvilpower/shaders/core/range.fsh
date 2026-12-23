@@ -10,6 +10,7 @@ layout(location = 0) in vec3 ray;
 layout(location = 1) flat in int body;
 layout(location = 2) flat in int front;
 layout(location = 3) flat in vec3 rayOrigin;
+layout(location = 4) flat in vec3 cameraOffset;
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
 #endif
@@ -54,12 +55,14 @@ float gridDistance(vec3 v, vec4 shape, vec3 halfSize) {
 }
 
 // Walk either a compact list of leaf addresses or the full stackless per-grid BVH.
-float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indirect) {
+float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indirect, vec3 camera) {
     float rim = 1e10;
     while (cursor < end) {
         int node = indirect ? int(texelFetch(Ranges, cursor).x) : cursor;
         vec4 low = texelFetch(Ranges, node);
         vec3 high = texelFetch(Ranges, node + 1).xyz;
+        low.xyz -= camera;
+        high -= camera;
         int tag = int(low.w);
         cursor += indirect ? 1 : 2;
         if (any(lessThan(p, low.xyz - pixel)) || any(greaterThan(p, high + pixel))) {
@@ -69,7 +72,7 @@ float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indire
         if (tag >= 0 || -tag == body) continue;
         int other = -tag;
         vec4 s = texelFetch(Ranges, other);
-        vec3 v = p - s.xyz;
+        vec3 v = p - (s.xyz - camera);
         float dist;
         vec3 n;
         if (s.w > 0.0) {
@@ -92,11 +95,11 @@ float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indire
 }
 
 // Distinct sphere centers only. Coplanar tie-breaking uses the original leaf instead.
-float sphereRim(vec3 p, vec3 normal, int first, int end) {
+float sphereRim(vec3 p, vec3 normal, int first, int end, vec3 camera) {
     float rim = 1e10;
     for (int i = first; i < end; i++) {
         vec4 s = texelFetch(Ranges, i);
-        vec3 diff = p - s.xyz;
+        vec3 diff = p - (s.xyz - camera);
         float len = length(diff);
         float dist = len - s.w;
         if (dist < -0.00005) return -1.0;
@@ -107,7 +110,9 @@ float sphereRim(vec3 p, vec3 normal, int first, int end) {
 }
 
 void main() {
+    vec3 camera = cameraOffset;
     vec4 shape = texelFetch(Ranges, body);
+    shape.xyz -= camera;
     vec4 meta = texelFetch(Ranges, body + 1);
     vec3 dir = normalize(ray);
     // Intersect in eye-relative space, then return to the camera-relative BVH and stripe field.
@@ -116,6 +121,8 @@ void main() {
     vec3 p = rayOrigin + dir * distanceToHit;
     vec4 low = texelFetch(Ranges, body + 5);
     vec4 high = texelFetch(Ranges, body + 6);
+    low.xyz -= camera;
+    high.xyz -= camera;
     if (any(lessThan(p, low.xyz - 0.0002)) || any(greaterThan(p, high.xyz + 0.0002))) discard;
     mat3 view = mat3(texelFetch(Ranges, 0).xyz, texelFetch(Ranges, 1).xyz, texelFetch(Ranges, 2).xyz);
     vec4 clip = ProjMat * vec4(view * p, 1.0);
@@ -139,10 +146,10 @@ void main() {
     if (first > 0 && pixel < 1.0) {
         int split = int(texelFetch(Ranges, body + 3).w);
         int end = int(texelFetch(Ranges, body + 4).w);
-        rim = sphereRim(p, normal, first, split);
-        if (split < end && rim >= 0.0) rim = min(rim, exposed(p, normal, pixel * 1.35, split, end, true));
+        rim = sphereRim(p, normal, first, split, camera);
+        if (split < end && rim >= 0.0) rim = min(rim, exposed(p, normal, pixel * 1.35, split, end, true, camera));
     } else {
-        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w), false);
+        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w), false, camera);
     }
     if (rim < 0.0) discard;
     #ifdef OIT_DEPTH_BOUNDS

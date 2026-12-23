@@ -8,6 +8,7 @@ layout(location = 0) out vec3 ray;
 layout(location = 1) flat out int body;
 layout(location = 2) flat out int front;
 layout(location = 3) flat out vec3 rayOrigin;
+layout(location = 4) flat out vec3 cameraOffset;
 
 // Support in the four screen directions (+X, +Y, -X, -Y). The component-wise
 // maximum of two such rectangles encloses both without drawing any pixel twice.
@@ -82,9 +83,12 @@ void main() {
     int count = int(texelFetch(Ranges, 0).w);
     body = 4 + 7 * (gl_InstanceIndex % count);
     front = gl_InstanceIndex / count;
-    vec3 lo = texelFetch(Ranges, body + 5).xyz;
-    vec3 hi = texelFetch(Ranges, body + 6).xyz;
+    vec3 camera = texelFetch(Ranges, 3).xyz;
+    cameraOffset = camera;
+    vec3 lo = texelFetch(Ranges, body + 5).xyz - camera;
+    vec3 hi = texelFetch(Ranges, body + 6).xyz - camera;
     vec4 shape = texelFetch(Ranges, body);
+    shape.xyz -= camera;
     mat3 view = mat3(texelFetch(Ranges, 0).xyz, texelFetch(Ranges, 1).xyz, texelFetch(Ranges, 2).xyz);
     // Minecraft folds view bobbing (including translation) into ProjMat. The perspective
     // eye maps to (0, 0, z, 0), so column 2 of its inverse gives the homogeneous eye.

@@ -97,13 +97,24 @@ public final class PowerRangeFrame {
             collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
                 (pose, buffer) -> this.drawStripes(pose, buffer, camera));
         }
-        collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
-            (pose, buffer) -> this.drawLines(pose, buffer, camera));
+        if (this.hasLines()) {
+            collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
+                (pose, buffer) -> this.drawLines(pose, buffer, camera));
+        }
     }
 
     boolean hasFaces() {
         for (GridRenderState grid : this.grids) {
             if (!grid.mesh().faces().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasLines() {
+        for (GridRenderState grid : this.grids) {
+            if (!grid.mesh().edges().isEmpty() || grid.linkCount() > 0) {
                 return true;
             }
         }
