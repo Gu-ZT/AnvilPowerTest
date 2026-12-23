@@ -37,11 +37,18 @@ public final class PowerRangeRenderEvents {
     private static final boolean ANALYTIC = !Boolean.getBoolean("anvilpower.cpuRenderer");
     private static final RangePipeline PIPELINE = new RangePipeline();
     private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
+    private static final PowerRangeVisibility VISIBILITY = new PowerRangeVisibility();
     public static int emittedLinks;
     public static long linkAge;
     public static int drawnRanges;
     private static final EnumSet<OitStage> STAGES = EnumSet.noneOf(OitStage.class);
     public static int oitPasses;
+    public static String cullingMode = "frustum";
+    public static int cullingCandidates;
+    public static int cullingVisible;
+    public static int cullingFrustumRejected;
+    public static int cullingOcclusionTests;
+    public static int cullingOcclusionRejected;
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
 
@@ -54,11 +61,18 @@ public final class PowerRangeRenderEvents {
         STAGES.clear();
         oitPasses = 0;
         linkAge = 0;
+        cullingMode = VISIBILITY.stats().mode();
+        cullingCandidates = 0;
+        cullingVisible = 0;
+        cullingFrustumRejected = 0;
+        cullingOcclusionTests = 0;
+        cullingOcclusionRejected = 0;
         if (!showRanges && !showLinks) {
             RENDERER.clear();
             return;
         }
         var level = event.getLevel();
+        VISIBILITY.beginFrame(event.getRenderState().cameraRenderState.pos);
         float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
         Map<Long, List<PowerRange>> relays = new LinkedHashMap<>();
@@ -79,7 +93,7 @@ public final class PowerRangeRenderEvents {
                     relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
                 }
             }
-            if (event.getFrustum().isVisible(range.bounds())) {
+            if (VISIBILITY.isVisible(level, event.getFrustum(), source.sourceId(), range)) {
                 List<PowerRange> visible = groups.computeIfAbsent(gridId, ignored -> new ArrayList<>());
                 if (showRanges) {
                     visible.add(range);
@@ -95,6 +109,13 @@ public final class PowerRangeRenderEvents {
         } else {
             frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
         }
+        PowerRangeVisibilityStats stats = VISIBILITY.stats();
+        cullingMode = stats.mode();
+        cullingCandidates = stats.candidates();
+        cullingVisible = stats.visible();
+        cullingFrustumRejected = stats.frustumRejected();
+        cullingOcclusionTests = stats.occlusionTests();
+        cullingOcclusionRejected = stats.occlusionRejected();
         event.getRenderState().setRenderData(RANGES, frame);
     }
 
@@ -143,11 +164,13 @@ public final class PowerRangeRenderEvents {
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         PIPELINE.close();
         RENDERER.clear();
+        VISIBILITY.clear();
     }
 
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
         RENDERER.clear();
+        VISIBILITY.clear();
         PIPELINE.close();
     }
 }

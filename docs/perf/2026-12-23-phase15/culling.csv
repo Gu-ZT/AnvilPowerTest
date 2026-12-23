@@ -1,0 +1,4 @@
+mode,scene,fps,frame_p99_ms,frame_max_ms,extract_ms,tps,tick_p99_ms,candidates,visible,frustum_rejected,occlusion_tests,occlusion_rejected,valid
+off,64x32x1 pitch=8 moving=512 full,125.6891,19.3917,39.7003,0.9643,20.0012,29.7892,2048,2048,0,0,0,true
+frustum,64x32x1 pitch=8 moving=512 full,131.9734,14.5795,27.6766,1.0389,19.9989,35.8115,2048,2048,0,0,0,true
+occlusion,64x32x1 pitch=8 moving=512 full,111.1133,14.7007,20.0803,3.9989,19.9976,15.7652,2048,2048,0,48,0,true

@@ -137,6 +137,8 @@ public final class GameScale {
             };
             frames = log("frames", "stage,end_ns,frame_ns,extract_ns,tracked,visible,links,"
                 + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches"
+                + ",culling_mode,culling_candidates,culling_visible,culling_frustum_rejected"
+                + ",culling_occlusion_tests,culling_occlusion_rejected"
                 + (FrameAudit.ENABLED ? ",window,audit,verify_ns,submit_ns" : ""));
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick,pre_ns");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
@@ -531,7 +533,11 @@ public final class GameScale {
         frames.println(id + "," + now + "," + interval + "," + extractTime + "," + tracked + "," + visible + "," + links + ","
             + w.getWidth() + "," + w.getHeight() + "," + w.isIconified() + "," + PowerRangeRenderEvents.emittedLinks + ","
             + PowerRangeRenderEvents.drawnRanges + "," + PowerRangeRenderEvents.linkAge + "," + PowerRangeRenderEvents.oitPasses
-            + "," + mismatches + (FrameAudit.ENABLED ? FrameAudit.sample() : ""));
+            + "," + mismatches + "," + PowerRangeRenderEvents.cullingMode + ","
+            + PowerRangeRenderEvents.cullingCandidates + "," + PowerRangeRenderEvents.cullingVisible + ","
+            + PowerRangeRenderEvents.cullingFrustumRejected + "," + PowerRangeRenderEvents.cullingOcclusionTests + ","
+            + PowerRangeRenderEvents.cullingOcclusionRejected
+            + (FrameAudit.ENABLED ? FrameAudit.sample() : ""));
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
