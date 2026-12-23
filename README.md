@@ -17,7 +17,7 @@ AnvilPowerTest **0.2.0** 是面向 **Minecraft 26.4.1** 的电网实验项目。
 
 将 `JAVA_HOME` 指向 JDK 25，在仓库根目录执行 `./gradlew.bat :test:runClient`（Linux/macOS 用 `./gradlew :test:runClient`）。客户端使用 `test/run-26.4.1/`，不会打开旧版 `test/run/` 下的存档。
 
-内存充足时可选 `./gradlew.bat :test:runClient '-Pperf.latency=g1-fixed'`，启动时预先分配并触碰 3,200 MiB 的堆。此选项不改变存档行为。压测与普通游戏分离，连续窗口的验收命令和自动存档前等待实验见[第十二阶段](docs/perf/2026-12-23-phase12/README.md)。`perf.reserve` 和 `perf.snapshot` 默认关闭，后者仅限可丢弃的测试世界。
+内存充足时可选 `./gradlew.bat :test:runClient '-Pperf.latency=g1-fixed'`，启动时预先分配并触碰 3,200 MiB 的堆。此选项不改变存档行为。压测与普通游戏分离，连续窗口的验收命令、自动存档前等待和区块往返诊断见[性能报告索引](docs/perf/README.md)。`perf.reserve`、`perf.preciseWait` 和 `perf.snapshot` 默认关闭；后两者仅用于隔离压测，快照只限可丢弃的测试世界。
 
 需要远距离查看电网时，可在旁观模式使用 `/power_survey 1200 272 0`（与 `/tp` 相同的命令权限，限自身和当前维度）。[巡检命令](test/src/main/java/dev/anvilcraft/powertest/SurveyCommand.java) 在目标及相邻区块就绪后才传送；等待期间仍可操作，重复请求替换目的地，离开旁观模式或等待 100 刻后取消。不修改原版 `/tp`。
 
