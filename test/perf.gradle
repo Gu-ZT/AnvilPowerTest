@@ -77,7 +77,7 @@ tasks.register('perfCore', JavaExec) {
     classpath = sourceSets.perf.runtimeClasspath
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     mainClass = 'dev.anvilcraft.powertest.CoreBench'
-    maxHeapSize = project.findProperty('perf.core') == 'links' ? '256m' : '2304m'
+    maxHeapSize = (project.findProperty('perf.core') in ['links', 'overlap']) ? '256m' : '2304m'
     if (project.hasProperty('perf.jfr')) {
         jvmArgs "-XX:StartFlightRecording=filename=${new File(work, 'core.jfr')},settings=profile,dumponexit=true"
     }

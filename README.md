@@ -141,7 +141,7 @@ network.batch(batch -> {
 
 ## 客户端可见性与线程边界
 
-客户端范围显示默认使用视锥剔除；实验压测可通过 `-Pperf.culling=off|frustum|links|occlusion` 做 A/B。`links` 在三角化后按整段筛选，`occlusion` 检查近处实心方块层上的范围投影，两项均不默认启用。复测及限制见[第十六阶段报告](docs/perf/2026-12-23-phase16/README.md)。连线剖分和其他纯客户端快照工作可以使用有界后台线程；服务端电网拓扑、功率结算和事件通知仍保持世界线程顺序，不用线程并行化伪造 TPS 收益。
+客户端范围显示默认使用视锥剔除；实验压测可通过 `-Pperf.culling=off|frustum|links|occlusion` 做 A/B。`links` 在三角化后按整段筛选，`occlusion` 检查近处实心方块层上的范围投影，两项均不默认启用。复测及限制见[第十六阶段报告](docs/perf/2026-12-23-phase16/README.md)。大网连线剖分使用有界后台线程，[额外并行投影实验](docs/perf/2026-12-23-phase17/README.md)因双层网 P99 退化而未启用；服务端电网拓扑、功率结算和事件通知仍保持世界线程顺序，不用线程并行化伪造 TPS 收益。
 
 ## 许可证
 
