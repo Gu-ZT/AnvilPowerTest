@@ -114,7 +114,7 @@ public final class GameScale {
             if (PerfTrace.ENABLED) {
                 PerfTrace.open();
             }
-            if (FrameAudit.ENABLED || ChunkProbe.ENABLED) {
+            if (FrameAudit.ENABLED || ChunkProbe.ENABLED || VisibilityProbe.ENABLED) {
                 NeoForge.EVENT_BUS.register(FrameAudit.class);
             }
             if (ChunkProbe.ENABLED) {
@@ -139,6 +139,7 @@ public final class GameScale {
                 + "width,height,iconified,edges,surfaces,age,oit_passes,view_mismatches"
                 + ",culling_mode,culling_candidates,culling_visible,culling_frustum_rejected"
                 + ",culling_occlusion_tests,culling_occlusion_rejected"
+                + (VisibilityProbe.ENABLED ? VisibilityProbe.HEADER : "")
                 + (FrameAudit.ENABLED ? ",window,audit,verify_ns,submit_ns" : ""));
             ticks = log("ticks", "stage,end_ns,tick_ns,moves,move_ns,server_tick,pre_ns");
             stages = log("stages", "stage,n,pitch,movers,display,layers,start_ns,end_ns,samples,"
@@ -169,7 +170,7 @@ public final class GameScale {
                 request = 0;
             }
             mc.player.setYRot(0);
-            mc.player.setXRot(90);
+            mc.player.setXRot(VisibilityProbe.ENABLED ? VisibilityProbe.pitch(active) : 90);
         }
     }
 
@@ -347,6 +348,9 @@ public final class GameScale {
     }
 
     private static void setup(ServerLevel level, PerfScene scene, Consumer<Runnable> operations) {
+        if (VisibilityProbe.ENABLED) {
+            VisibilityProbe.build(level, serverStage, operations);
+        }
         List<BlockPos> places = new ArrayList<>();
         List<BlockPos> eligible = new ArrayList<>();
         for (int y = 0; y < scene.layers(); y++) {
@@ -430,6 +434,10 @@ public final class GameScale {
         if (FrameAudit.ENABLED) {
             FrameAudit.start(last, start);
         }
+        if (VisibilityProbe.ENABLED) {
+            VisibilityProbe.begin(event, extracted, last, frameStage == extracted ? start : 0);
+        }
+        final float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         var sources = event.getLevel().getData(AnvilPowerTest.SOURCES);
         tracked = sources.size();
         final GridState grid = expected;
@@ -452,8 +460,11 @@ public final class GameScale {
                 } else if (checkViews && (view.gridId() != grid.id() || view.deficit() != (grid.balance() < 0) || view.lit())) {
                     // 稳态场景只有中继和关闭的发电机，缺电的混合场另有一个不显示范围的灯。
                     mismatches++;
+                    if (VisibilityProbe.ENABLED && start > 0 && frameStage == extracted) {
+                        VisibilityProbe.mismatch(source, grid.id());
+                    }
                 }
-                if (view.gridId() != 0 && event.getFrustum().isVisible(source.displayRange(0).bounds())) {
+                if (view.gridId() != 0 && event.getFrustum().isVisible(source.displayRange(partialTick).bounds())) {
                     visible++;
                     if (source.isLinkRelay() && PowerRangeRenderEvents.showLinks) {
                         links++;
@@ -537,10 +548,14 @@ public final class GameScale {
             + PowerRangeRenderEvents.cullingCandidates + "," + PowerRangeRenderEvents.cullingVisible + ","
             + PowerRangeRenderEvents.cullingFrustumRejected + "," + PowerRangeRenderEvents.cullingOcclusionTests + ","
             + PowerRangeRenderEvents.cullingOcclusionRejected
+            + (VisibilityProbe.ENABLED ? VisibilityProbe.sample(id) : "")
             + (FrameAudit.ENABLED ? FrameAudit.sample() : ""));
         samples++;
         PerfScene scene = SCENES.get(id);
         if (now - start >= scene.seconds() * 1_000_000_000L) {
+            if (VisibilityProbe.ENABLED && id == 0 && !VisibilityProbe.loaded(mc, now - start)) {
+                return;
+            }
             String line = id + "," + scene.count() + "," + scene.pitch() + "," + scene.moving() + "," + scene.display() + ","
                 + scene.layers() + "," + start + "," + now + "," + samples + "," + initial + "," + firstFrame + "," + setupTime + ","
                 + mc.getFramerateLimitTracker().getThrottleReason() + "," + hostTime + "," + detachTime + "," + attachTime + ","

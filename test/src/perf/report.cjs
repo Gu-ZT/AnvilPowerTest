@@ -11,6 +11,7 @@ function read(name) {
     });
 }
 const stages = read('stages'), frames = read('frames'), ticks = read('ticks');
+if (frames[0]?.view !== undefined) throw Error('Partial views are not acceptance data. Use visibility.cjs.');
 if (frames[0]?.audit !== undefined) throw Error('Diagnostic windows are not acceptance data. Use audit.cjs.');
 const fmt = x => Number(x.toFixed(4));
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;

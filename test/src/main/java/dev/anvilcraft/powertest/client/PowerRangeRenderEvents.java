@@ -8,6 +8,7 @@ import dev.anvilcraft.power.client.RelayPoint;
 import dev.anvilcraft.powertest.AnvilPowerTest;
 import dev.anvilcraft.powertest.GridView;
 import dev.anvilcraft.powertest.RangeSource;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.context.ContextKey;
@@ -38,6 +39,7 @@ public final class PowerRangeRenderEvents {
     private static final RangePipeline PIPELINE = new RangePipeline();
     private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
     private static final PowerRangeVisibility VISIBILITY = new PowerRangeVisibility();
+    public static int candidateLinks;
     public static int emittedLinks;
     public static long linkAge;
     public static int drawnRanges;
@@ -54,8 +56,14 @@ public final class PowerRangeRenderEvents {
 
     private PowerRangeRenderEvents() {}
 
+    /// 在下一帧提取前切换实验模式，不重建中继拓扑。
+    public static void setCullingMode(String mode) {
+        VISIBILITY.setMode(mode);
+    }
+
     @SubscribeEvent
     public static void extract(ExtractLevelRenderStateEvent event) {
+        candidateLinks = 0;
         emittedLinks = 0;
         drawnRanges = 0;
         STAGES.clear();
@@ -72,7 +80,7 @@ public final class PowerRangeRenderEvents {
             return;
         }
         var level = event.getLevel();
-        VISIBILITY.beginFrame(event.getRenderState().cameraRenderState.pos);
+        VISIBILITY.beginFrame(event);
         float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
         Map<Long, List<PowerRange>> relays = new LinkedHashMap<>();
@@ -93,7 +101,7 @@ public final class PowerRangeRenderEvents {
                     relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
                 }
             }
-            if (VISIBILITY.isVisible(level, event.getFrustum(), source.sourceId(), range)) {
+            if (VISIBILITY.isVisible(event.getFrustum(), range)) {
                 List<PowerRange> visible = groups.computeIfAbsent(gridId, ignored -> new ArrayList<>());
                 if (showRanges) {
                     visible.add(range);
@@ -103,6 +111,13 @@ public final class PowerRangeRenderEvents {
                 }
             }
         }
+        // 已跟踪的端点独立于外壳。完全遮挡、仅连线、两端都在画外时都不能清空拓扑。
+        if (showLinks && VISIBILITY.keepLinkGroups()) {
+            var ids = ANALYTIC ? points.keySet() : relays.keySet();
+            for (long id : ids) {
+                groups.putIfAbsent(id, List.of());
+            }
+        }
         PowerRangeFrame frame;
         if (ANALYTIC) {
             frame = RENDERER.extractAnalytic(groups, points, deficits, level.getGameTime(), partialTick);
@@ -110,6 +125,16 @@ public final class PowerRangeRenderEvents {
             frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
         }
         PowerRangeVisibilityStats stats = VISIBILITY.stats();
+        candidateLinks = frame.linkCount();
+        if (VISIBILITY.cullLinks() && stats.frustumRejected() > 0 && candidateLinks > 0) {
+            var camera = event.getRenderState().cameraRenderState;
+            int height = Minecraft.getInstance().getWindow().getHeight();
+            // 以远平面每像素的最大世界空间跨度，为 3.5 像素的连线保留额外边距。
+            double scale = Math.abs(camera.projectionMatrix.m11()) * height;
+            if (scale > 0 && camera.depthFar > 0) {
+                frame = frame.cullLinks(event.getFrustum(), 4.0 * camera.depthFar / scale);
+            }
+        }
         cullingMode = stats.mode();
         cullingCandidates = stats.candidates();
         cullingVisible = stats.visible();
@@ -164,13 +189,11 @@ public final class PowerRangeRenderEvents {
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         PIPELINE.close();
         RENDERER.clear();
-        VISIBILITY.clear();
     }
 
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
         RENDERER.clear();
-        VISIBILITY.clear();
         PIPELINE.close();
     }
 }

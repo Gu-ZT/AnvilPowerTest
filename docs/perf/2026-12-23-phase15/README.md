@@ -28,7 +28,7 @@
   '-Pperf.culling=off'       # 改为 frustum 或 occlusion
 ```
 
-完整帧数据见 [culling.csv](culling.csv)。
+各模式汇总见 [culling.csv](culling.csv)。本阶段的射线实现已在[第十六阶段](../2026-12-23-phase16/README.md)替换，需要复测原实现请使用 `15a94ec`。
 
 ## 同场短压测
 

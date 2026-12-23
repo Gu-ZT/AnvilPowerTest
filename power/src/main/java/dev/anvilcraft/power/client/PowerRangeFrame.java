@@ -2,14 +2,15 @@ package dev.anvilcraft.power.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.anvilcraft.power.LineSegment;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -42,9 +43,36 @@ public final class PowerRangeFrame {
     public int linkCount() {
         int count = 0;
         for (var grid : this.grids) {
-            count += grid.links().size();
+            count += grid.linkCount();
         }
         return count;
+    }
+
+    /// 在三角化、范围相交和插值之后按线段包围盒筛选连线。不会修改端点、缓存、已有帧或外壳，
+    /// 两端都在屏幕外但穿越视锥的连线也会保留。相机只在本次调用中使用。
+    ///
+    /// @param frustum 本帧的世界空间视锥
+    /// @param margin 为线宽预留的世界空间边距，必须非负且有限
+    /// @return 筛选后的帧；没有剔除时返回原帧
+    public PowerRangeFrame cullLinks(Frustum frustum, double margin) {
+        if (!Double.isFinite(margin) || margin < 0) {
+            throw new IllegalArgumentException("Invalid link margin");
+        }
+        List<GridRenderState> result = null;
+        for (int i = 0; i < this.grids.size(); i++) {
+            GridRenderState grid = this.grids.get(i);
+            var visible = grid.cullLinks(frustum, margin);
+            if (visible != grid) {
+                if (result == null) {
+                    result = new ArrayList<>(this.grids);
+                }
+                result.set(i, visible);
+            }
+        }
+        if (result == null) {
+            return this;
+        }
+        return new PowerRangeFrame(result, this.phase, this.surfaces, this.linkAge);
     }
 
     /// 计算本帧仍在更新的中继剖分使用的最旧快照年龄。静态或尚无连线时为零。
@@ -95,9 +123,15 @@ public final class PowerRangeFrame {
 
     void drawLines(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
         for (GridRenderState grid : this.grids) {
-            drawEdges(pose, buffer, camera, grid.mesh().edges(), ARGB.color(BORDER_ALPHA, grid.rgb()), 1.8f);
+            int border = ARGB.color(BORDER_ALPHA, grid.rgb());
+            for (var edge : grid.mesh().edges()) {
+                drawEdge(pose, buffer, camera, edge.start(), edge.end(), border, 1.8f);
+            }
             // 中心连线在外壳内部，不参与相交面和边框的裁剪，也不随缺电变红。
-            drawEdges(pose, buffer, camera, grid.links(), ARGB.color(LINK_ALPHA, grid.rgb()), 3.5f);
+            int link = ARGB.color(LINK_ALPHA, grid.rgb());
+            for (int i = grid.nextLink(0); i < grid.links().size(); i = grid.nextLink(i + 1)) {
+                drawEdge(pose, buffer, camera, grid.start(i), grid.end(i), link, 3.5f);
+            }
         }
     }
 
@@ -120,20 +154,6 @@ public final class PowerRangeFrame {
     private static VertexConsumer vertex(VertexConsumer buffer, PoseStack.Pose pose, Vec3 point, Vec3 camera, int color) {
         return buffer.addVertex(pose, (float) (point.x - camera.x), (float) (point.y - camera.y), (float) (point.z - camera.z))
             .setColor(color);
-    }
-
-    private static void drawEdges(
-        PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera, List<LineSegment> edges, int color, float width
-    ) {
-        if (edges instanceof ProjectedLinks projection) {
-            for (int i = 0; i < projection.size(); i++) {
-                drawEdge(pose, buffer, camera, projection.start(i), projection.end(i), color, width);
-            }
-        } else {
-            for (LineSegment edge : edges) {
-                drawEdge(pose, buffer, camera, edge.start(), edge.end(), color, width);
-            }
-        }
     }
 
     private static void drawEdge(

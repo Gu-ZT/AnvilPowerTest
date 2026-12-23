@@ -9,7 +9,7 @@ import java.util.List;
 
 /// A real load and disabled generators exercise deficit stripes and non-axis-aligned box uploads.
 final class MixedProbe {
-    static final boolean ENABLED = "mixed".equals(System.getProperty("power.suite"));
+    static final boolean ENABLED = VisibilityProbe.ENABLED || "mixed".equals(System.getProperty("power.suite"));
     private static final List<DeviceBlockEntity> BOXES = new ArrayList<>();
 
     private MixedProbe() {}

@@ -50,6 +50,7 @@ record PerfScene(int width, int depth, int layers, int pitch, int moving, String
                 result.add(new PerfScene(8, 8, 1, 8, 8, "full", seconds));
                 result.add(new PerfScene(32, 32, 2, 8, 512, "full", seconds));
             }
+            case "visibility" -> VisibilityProbe.addScenes(result);
             case "audit" -> {
                 result.add(new PerfScene(64, 32, 1, 8, 512, "full", FrameAudit.DURATION));
                 result.add(new PerfScene(32, 32, 2, 8, 512, "full", FrameAudit.DURATION));

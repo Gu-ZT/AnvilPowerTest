@@ -6,6 +6,7 @@ import dev.anvilcraft.power.PowerNetwork;
 import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
+import dev.anvilcraft.power.client.LinkVisibilityBench;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
@@ -32,6 +33,10 @@ public final class CoreBench {
             return;
         }
         try (var out = new PrintWriter(Files.newBufferedWriter(dir.resolve("core.csv")))) {
+            if (args.length > 1 && args[1].equals("links")) {
+                LinkVisibilityBench.run(out);
+                return;
+            }
             out.println("operation,n,layers,pitch,moving,samples,mean_ms,p95_ms,p99_ms,max_ms,events_or_edges");
             if (args.length > 1 && args[1].equals("unload")) {
                 UnloadBench.run(out, 1);
