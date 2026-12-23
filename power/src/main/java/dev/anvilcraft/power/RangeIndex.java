@@ -23,9 +23,17 @@ final class RangeIndex {
         double size;
         if (range instanceof Sphere sphere) {
             size = 2 * sphere.radius();
-        } else {
+        } else if (range instanceof OrientedBox) {
             AABB box = range.bounds();
             size = Math.max(box.getXsize(), Math.max(box.getYsize(), box.getZsize()));
+        } else {
+            // 扩展形状的接线中心不一定恰好是外包盒中心，按最远一侧选择索引层。
+            AABB box = range.bounds();
+            Vec3 center = range.center();
+            double x = Math.max(center.x - box.minX, box.maxX - center.x);
+            double y = Math.max(center.y - box.minY, box.maxY - center.y);
+            double z = Math.max(center.z - box.minZ, box.maxZ - center.z);
+            size = 2 * Math.max(x, Math.max(y, z));
         }
         double power = Math.scalb(1.0, Math.max(2, Math.getExponent(size)));
         return power >= size ? power : power * 2;

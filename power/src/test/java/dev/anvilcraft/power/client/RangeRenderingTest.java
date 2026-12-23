@@ -8,6 +8,7 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.PowerRange;
 import dev.anvilcraft.power.Sphere;
+import dev.anvilcraft.power.extension.SideRelay;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +26,7 @@ import javax.imageio.ImageIO;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RangeRenderingTest {
@@ -157,6 +160,32 @@ class RangeRenderingTest {
         this.assertLayers(normal, false);
         this.assertLayers(deficit, true);
         this.assertLayers(restored, false);
+    }
+
+    @Test
+    void mixedFrameKeepsCustomUnionAndAnalyticGridSeparate() {
+        final var relay = new SideRelay(new Vec3(-8, 0, 0));
+        final var ball = new Sphere(new Vec3(-5, 0, 0), 1.5);
+        var analytic = new Sphere(new Vec3(8, 0, 0), 2);
+        RangeMesh.register(SideRelay.class, range -> RangeMesh.of(range.body()));
+        assertThrows(IllegalArgumentException.class, () -> RangeMesh.register(SideRelay.class, range -> RangeMesh.EMPTY));
+        var renderer = new PowerRangeRenderer();
+        Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
+        groups.put(32L, List.of(analytic));
+        groups.put(31L, List.of(relay, ball));
+        final var cpu = renderer.extract(groups, Set.of(31L), 10, 0);
+        // 首组只有解析面和连线记录，后续组仍需提交底色、条纹与裁剪后的边框。
+        var frame = renderer.extractAnalytic(groups, Map.of(32L, List.of(new RelayPoint(1, analytic))), Set.of(31L), 10, 0);
+        var points = List.of(new RelayPoint(2, relay), new RelayPoint(3, ball));
+        final var links = renderer.extractAnalytic(groups, Map.of(31L, points), Set.of(), 11, 0);
+        renderer.clear();
+        assertTrue(frame.hasFaces());
+        assertEquals(1, frame.surfaces.size());
+        assertEquals(List.of(analytic), frame.surfaces.getFirst().ranges());
+        assertEquals(List.of(relay.center(), ball.center()), this.linkVertices(links));
+        this.assertLayers(cpu, true);
+        this.assertLayers(frame, true);
+        assertEquals(new MeshUnion().build(List.of(relay.body(), ball)), new MeshUnion().build(List.of(relay, ball)));
     }
 
     private void assertLayers(PowerRangeFrame frame, boolean deficit) {

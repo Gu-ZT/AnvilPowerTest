@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -16,6 +17,20 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RangeMeshTest {
+    @Test
+    void extensionMeshesFreezeNestedGeometry() {
+        var polygon = new ArrayList<>(RangeMesh.BOX.faces().getFirst());
+        var faces = new ArrayList<List<Vec3>>();
+        faces.add(polygon);
+        var lines = new ArrayList<>(RangeMesh.BOX.edges());
+        final var mesh = new RangeMesh(faces, lines);
+        polygon.clear();
+        faces.clear();
+        lines.clear();
+        assertEquals(RangeMesh.BOX.faces().getFirst(), mesh.faces().getFirst());
+        assertEquals(RangeMesh.BOX.edges(), mesh.edges());
+    }
+
     @Test
     void movingRelayReclipsOnlyItsOldAndNewNeighborhoods() {
         var cache = new MeshUnion();

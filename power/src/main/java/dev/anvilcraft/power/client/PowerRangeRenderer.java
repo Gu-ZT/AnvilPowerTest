@@ -1,6 +1,9 @@
 package dev.anvilcraft.power.client;
 
+import dev.anvilcraft.power.LineSegment;
+import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.Sphere;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 
@@ -81,7 +84,7 @@ public final class PowerRangeRenderer {
 
     /// 提取解析外壳与连线，使用 [RangePipeline] 绘制外壳，连线仍由 [PowerRangeFrame#submit] 提交。
     ///
-    /// @param groups 按电网分组的可见范围
+    /// @param groups 按电网分组的可见范围；含扩展形状的组改由 [RangeMesh] 对全组做并集裁剪
     /// @param relays 各电网所有跟踪中的连线端点，按稳定顺序提交；大网异步剖分完成前不复用旧成员的连线
     /// @param deficits 缺电电网编号
     /// @param gameTime 世界游戏刻
@@ -107,15 +110,33 @@ public final class PowerRangeRenderer {
             } else {
                 grid.tracked.reset();
             }
-            if (!entry.getValue().isEmpty()) {
-                surfaces.add(grid.surfaces(entry.getValue(), deficits.contains(id)));
+            List<PowerRange> ranges = entry.getValue();
+            if (!analytic(ranges)) {
+                // 不拆开同一并集，否则球盒与扩展面片相交的内部仍会被绘制。
+                List<LineSegment> lines = points == null ? List.of() : grid.tracked.project(points);
+                grids.add(grid.mesh(ranges, lines, deficits.contains(id)));
+            } else {
+                if (!ranges.isEmpty()) {
+                    surfaces.add(grid.surfaces(ranges, deficits.contains(id)));
+                }
+                if (points != null) {
+                    grids.add(grid.lines(points));
+                }
             }
             if (points != null) {
-                grids.add(grid.lines(points));
                 age = Math.max(age, grid.tracked.age(gameTime));
             }
         }
         return new PowerRangeFrame(grids, phase(gameTime, partialTick), surfaces, age);
+    }
+
+    private static boolean analytic(List<PowerRange> ranges) {
+        for (PowerRange range : ranges) {
+            if (!(range instanceof Sphere || range instanceof OrientedBox)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static double phase(long gameTime, float partialTick) {

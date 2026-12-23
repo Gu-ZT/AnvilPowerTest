@@ -36,7 +36,11 @@ final class GridRenderCache {
             this.links = DelaunayTriangulator.triangulate(relays);
             this.lastRelays = List.copyOf(relays);
         }
+        return this.mesh(ranges, this.links, deficit);
+    }
+
+    GridRenderState mesh(List<PowerRange> ranges, List<LineSegment> lines, boolean deficit) {
         int stripeRgb = deficit ? DEFICIT_RGB : this.rgb;
-        return new GridRenderState(this.union.build(ranges), this.links, this.rgb, stripeRgb);
+        return new GridRenderState(this.union.build(ranges), lines, this.rgb, stripeRgb);
     }
 }

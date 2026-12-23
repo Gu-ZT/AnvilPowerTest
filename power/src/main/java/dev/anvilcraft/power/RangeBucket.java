@@ -33,7 +33,7 @@ final class RangeBucket {
             this.spheres[offset + 2] = center.z;
             this.spheres[offset + 3] = sphere.radius();
         } else {
-            // 球半径严格大于零。盒子始终走精确形状相交检测。
+            // 球半径严格大于零。其他形状始终走精确相交检测。
             this.spheres[offset + 3] = 0;
         }
     }

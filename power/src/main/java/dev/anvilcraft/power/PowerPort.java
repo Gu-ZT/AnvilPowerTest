@@ -111,6 +111,9 @@ public final class PowerPort implements AutoCloseable {
         }
         Objects.requireNonNull(range);
         Objects.requireNonNull(power);
+        if (this.range.getClass() != range.getClass()) {
+            this.network.types.replace(this.range, range);
+        }
         PowerRange previousRange = this.range;
         Power previousPower = this.power;
         this.range = range;

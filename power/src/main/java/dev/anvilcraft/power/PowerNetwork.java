@@ -19,6 +19,7 @@ public final class PowerNetwork {
     private final ArrayDeque<Runnable> notifications = new ArrayDeque<>();
     private boolean dispatching;
     private long nextId = 1;
+    final RangeTypes types = new RangeTypes();
     @Nullable PowerBatch active;
 
     /// 创建一个没有端口的独立电网空间。
@@ -35,6 +36,7 @@ public final class PowerNetwork {
             return this.active.connect(range, power, listener);
         }
         PowerPort port = this.create(range, power, listener);
+        this.types.replace(null, range);
         this.index.insert(port, null);
         this.join(port, Power.IDLE);
         this.dispatch();
@@ -85,6 +87,7 @@ public final class PowerNetwork {
             this.removeSubset(original, batch.changes.keySet());
             return;
         }
+        this.types.apply(batch);
         Set<PowerGrid> grids = new LinkedHashSet<>();
         var affected = new LinkedHashSet<PowerPort>();
         batch.changes.forEach((port, pending) -> {
@@ -237,6 +240,7 @@ public final class PowerNetwork {
         }
         for (PowerPort port : removed) {
             this.index.remove(port.range(), port);
+            this.types.replace(port.range(), null);
             grid.remove(port);
             replaceId = replaceId || port.id() == id;
             generation -= port.power().generation();

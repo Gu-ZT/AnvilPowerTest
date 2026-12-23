@@ -5,7 +5,9 @@ import net.minecraft.world.phys.Vec3;
 
 /// 元件在世界坐标中的不可变接入范围，长度以方块为单位。
 /// 点查询包含边界，而两个范围必须有重叠体积才能导电。
-public sealed interface PowerRange permits OrientedBox, Sphere {
+/// 扩展范围需在两端通过 [RangeIntersections#register] 注册，客户端另行提供凸体网格。
+/// 实现应具有稳定的值语义，中心位于内部，所有方法均不访问世界和实体。
+public interface PowerRange {
     /// 获取范围的位置，也是中继连线的端点。
     ///
     /// @return 中心的世界坐标
@@ -40,15 +42,6 @@ public sealed interface PowerRange permits OrientedBox, Sphere {
         if (!this.bounds().intersects(other.bounds())) {
             return false;
         }
-        return switch (this) {
-            case Sphere sphere -> switch (other) {
-                case Sphere ball -> sphere.overlaps(ball);
-                case OrientedBox box -> box.overlaps(sphere);
-            };
-            case OrientedBox box -> switch (other) {
-                case Sphere sphere -> box.overlaps(sphere);
-                case OrientedBox otherBox -> box.overlaps(otherBox);
-            };
-        };
+        return RangeIntersections.require(this.getClass(), other.getClass()).test(this, other);
     }
 }

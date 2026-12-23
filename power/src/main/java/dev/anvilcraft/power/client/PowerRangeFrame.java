@@ -91,7 +91,7 @@ public final class PowerRangeFrame {
         if (this.grids.isEmpty()) {
             return;
         }
-        if (this.grids.getFirst().mesh() != RangeMesh.EMPTY) {
+        if (this.hasFaces()) {
             collector.submitCustomGeometry(poses, RenderTypes.debugQuads(),
                 (pose, buffer) -> this.drawFill(pose, buffer, camera));
             collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
@@ -99,6 +99,15 @@ public final class PowerRangeFrame {
         }
         collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
             (pose, buffer) -> this.drawLines(pose, buffer, camera));
+    }
+
+    boolean hasFaces() {
+        for (GridRenderState grid : this.grids) {
+            if (!grid.mesh().faces().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void drawFill(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {

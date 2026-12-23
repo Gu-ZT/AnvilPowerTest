@@ -85,6 +85,24 @@ port.close();
 
 密集球网的单端口平移也可直接计算邻居差集。当原邻居至少 32 个、半径不变且位移不超过 1 格时，查询能同时包住新旧范围的最小轴对齐包围盒，逐项比较两个位置下的精确相交结果。至多 8 条边发生变化时，先全部增删，再在最终图上验证替代路径；超过 8 条就丢弃这份差集，按完整邻居列表处理。只减少中间写入，不推迟本次功率结算或事件。
 
+#### 注册新的范围
+
+实现不可变的 [PowerRange](power/src/main/java/dev/anvilcraft/power/PowerRange.java)，不必添加枚举或修改内置形状。`center()` 是范围内部的连线端点，不必是几何中心。对偏心形状，索引根据端点到外包盒最远一侧的距离选层。下面以[偏心中继](power/src/test/java/dev/anvilcraft/power/extension/SideRelay.java)为例，`body()` 返回与其等价的旋转盒：
+
+```java
+// 通用初始化：在两端各注册一次，反向调用自动交换参数。
+RangeIntersections.register(SideRelay.class, Sphere.class, (relay, ball) -> relay.body().intersects(ball));
+RangeIntersections.register(SideRelay.class, OrientedBox.class, (relay, box) -> relay.body().intersects(box));
+RangeIntersections.register(SideRelay.class, SideRelay.class, (a, b) -> a.body().intersects(b.body()));
+
+// 仅客户端初始化：可复用内置网格，也可以自行提供闭合凸体的面片和边框。
+RangeMesh.register(SideRelay.class, relay -> RangeMesh.of(relay.body()));
+```
+
+[相交规则](power/src/main/java/dev/anvilcraft/power/RangeIntersections.java)以实际类配对，须为纯函数，不能仅凭外包盒相交就判定导通。还需注册同一 `PowerNetwork` 中会共存的扩展类型之间的配对。重复注册会报错；缺失配对时在写入拓扑前拒绝接入或换形，批次按最终共存类型检查。示例测试类已自行注册通用规则，无需再注册一次。
+
+[网格生成器](power/src/main/java/dev/anvilcraft/power/client/RangeMesh.java)只用于显示。含可见扩展形状的电网对**该网全部可见范围**使用 CPU 凸面片并集裁剪，避免与球盒之间留下内部面；其他仅含球盒的电网仍用 GPU 解析外壳。大量动态扩展形状应单独评估裁剪开销。连线仍使用精确范围判定，不依赖显示网格。
+
 ### 4. 实时功率与事件
 
 所有写入在同一世界线程完成。发电与用电分别为非负整数，全网分别用 `long` 汇总。`GridState` 包含电网编号、元件数、发电、用电；编号取成员中最小的端口编号。已接入且发电不小于用电时 `working()` 为真。灯在过载时保留原需求，防止停机撤销需求导致反复通断。

@@ -163,8 +163,7 @@ final class SurfaceWriter {
                 this.put(node, i, this.get(start + 5, i));
                 this.put(node + 1, i, this.get(start + 6, i));
             }
-        } else {
-            OrientedBox box = (OrientedBox) range;
+        } else if (range instanceof OrientedBox box) {
             this.vector(start, p, -1);
             Vec3 size = box.halfSize();
             this.row(start + 1, size.x, size.y, size.z, 0);
@@ -184,6 +183,8 @@ final class SurfaceWriter {
                 this.bounds(node, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
                 this.bounds(start + 5, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
             }
+        } else {
+            throw new IllegalStateException("解析管线不支持此范围: " + range.getClass().getName());
         }
         int color = batch.rgb() + 1;
         this.put(start + 1, 3, batch.deficit() ? -color : color);
