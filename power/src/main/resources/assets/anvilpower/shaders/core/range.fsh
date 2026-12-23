@@ -9,6 +9,7 @@ uniform samplerBuffer Ranges;
 layout(location = 0) in vec3 ray;
 layout(location = 1) flat in int body;
 layout(location = 2) flat in int front;
+layout(location = 3) flat in vec3 rayOrigin;
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
 #endif
@@ -109,9 +110,10 @@ void main() {
     vec4 shape = texelFetch(Ranges, body);
     vec4 meta = texelFetch(Ranges, body + 1);
     vec3 dir = normalize(ray);
-    float distanceToHit = hit(dir, shape, meta.xyz);
+    // Intersect in eye-relative space, then return to the camera-relative BVH and stripe field.
+    float distanceToHit = hit(dir, vec4(shape.xyz - rayOrigin, shape.w), meta.xyz);
     if (distanceToHit <= 0.0) discard;
-    vec3 p = dir * distanceToHit;
+    vec3 p = rayOrigin + dir * distanceToHit;
     vec4 low = texelFetch(Ranges, body + 5);
     vec4 high = texelFetch(Ranges, body + 6);
     if (any(lessThan(p, low.xyz - 0.0002)) || any(greaterThan(p, high.xyz + 0.0002))) discard;

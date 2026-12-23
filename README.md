@@ -143,6 +143,8 @@ network.batch(batch -> {
 
 客户端范围显示默认使用视锥剔除；实验压测可通过 `-Pperf.culling=off|frustum|links|occlusion` 做 A/B。`links` 在三角化后按整段筛选，`occlusion` 检查近处实心方块层上的范围投影，两项均不默认启用。复测及限制见[第十六阶段报告](docs/perf/2026-12-23-phase16/README.md)。大网连线剖分使用有界后台线程，[额外并行投影实验](docs/perf/2026-12-23-phase17/README.md)因双层网 P99 退化而未启用；服务端电网拓扑、功率结算和事件通知仍保持世界线程顺序，不用线程并行化伪造 TPS 收益。
 
+开启原版视角摇晃时，解析管线从实际投影矩阵恢复射线原点和方向，命中后回到相机相对坐标处理深度、裁剪与条纹。可用 `./gradlew.bat :test:runPerfClient :test:perfVerifyBobbing -Pperf.suite=bobbing` 对比静止和固定步态的实机截图，追加 `-Pperf.oit=true` 验证改进透明度。详见[视角摇晃回归](docs/perf/2026-12-23-bobbing/README.md)。
+
 ## 许可证
 
 本仓库使用 ARR（All Rights Reserved），详见 [LICENSE](LICENSE)。第三方依赖、资源和平台组件仍受其各自许可证约束。

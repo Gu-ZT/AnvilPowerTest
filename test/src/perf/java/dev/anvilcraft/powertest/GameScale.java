@@ -42,6 +42,7 @@ import java.util.function.Consumer;
 /// Only loaded by runPerfClient. Server owns devices, render thread owns samples; active/request hand off phases.
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
 public final class GameScale {
+    private static final boolean BOBBING = "bobbing".equals(System.getProperty("power.suite"));
     private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
     private static long cpuStart;
     private static long tickStart;
@@ -127,6 +128,12 @@ public final class GameScale {
             mc.options.renderDistance().set(baseline ? 16 : 22);
             mc.options.simulationDistance().set(baseline ? 12 : 20);
             PowerDrone.radius = Double.parseDouble(System.getProperty("power.radius", "32"));
+            if (BOBBING) {
+                mc.options.bobView().set(true);
+                mc.options.renderDistance().set(8);
+                mc.options.simulationDistance().set(6);
+                PowerDrone.radius = 3;
+            }
             DeviceBlockEntity.relayRadius = PowerDrone.radius;
             PowerDrone.amplitude = Double.parseDouble(System.getProperty("power.amplitude", "4"));
             PowerDrone.movement = (port, pos) -> {
@@ -241,7 +248,7 @@ public final class GameScale {
                 var player = server.getPlayerList().getPlayers().getFirst();
                 player.setGameMode(GameType.SPECTATOR);
                 int height = "baseline".equals(System.getProperty("power.suite")) ? 192 : 272;
-                player.teleportTo(level, 0.5, height, 0.5, Set.of(), 0, 90, true);
+                player.teleportTo(level, 0.5, BOBBING ? 108 : height, 0.5, Set.of(), 0, 90, true);
             }
             detachTime = 0;
             attachTime = 0;
@@ -358,7 +365,7 @@ public final class GameScale {
                 for (int x = 0; x < scene.width(); x++) {
                     int dx = x * scene.pitch() - (scene.width() - 1) * scene.pitch() / 2;
                     int dz = z * scene.pitch() - (scene.depth() - 1) * scene.pitch() / 2;
-                    var pos = new BlockPos(dx, y * scene.pitch(), dz);
+                    var pos = new BlockPos(dx, BOBBING ? 96 : y * scene.pitch(), dz);
                     places.add(pos);
                     if (dx * dx + dz * dz < 115 * 115) {
                         eligible.add(pos);
@@ -389,9 +396,14 @@ public final class GameScale {
         for (BlockPos pos : places) {
             if (fixed.contains(pos) && BLOCKS.add(pos)) {
                 operations.accept(() -> {
-                    level.setBlock(pos, AnvilPowerTest.LINK_RELAY.getDefaultState(), Block.UPDATE_CLIENTS);
+                    boolean generator = BOBBING && pos.getX() < 0;
+                    var block = generator ? AnvilPowerTest.GENERATOR : AnvilPowerTest.LINK_RELAY;
+                    level.setBlock(pos, block.getDefaultState(), Block.UPDATE_CLIENTS);
                     if (level.getBlockEntity(pos) instanceof DeviceBlockEntity device) {
                         device.attach();
+                        if (generator) {
+                            device.adjustGenerator(true);
+                        }
                     }
                 });
             }
@@ -425,6 +437,15 @@ public final class GameScale {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void beforeExtract(ExtractLevelRenderStateEvent event) {
         extracted = active;
+        if (BOBBING && extracted > 0) {
+            // 固定原版 bobView 的输入，保留游戏实际的投影、深度及透明度管线。两个阶段不重新建场。
+            var camera = event.getRenderState().cameraRenderState.entityRenderState;
+            if (!camera.isPlayer || !event.getOptionsRenderState().bobView) {
+                throw new IllegalStateException("View bobbing unavailable");
+            }
+            camera.bob = extracted == 1 ? 0 : 0.1f;
+            camera.backwardsInterpolatedWalkDistance = 0.25f;
+        }
         String mode = extracted < 0 ? "off" : SCENES.get(extracted).display();
         if (ChunkProbe.ENABLED && extracted < 0) {
             mode = "full";

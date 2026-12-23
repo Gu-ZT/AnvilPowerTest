@@ -92,3 +92,12 @@ tasks.register('perfVerify', Exec) {
     description = 'Check six complete acceptance stages, including setup, screenshots, warmup and inter-tick stalls.'
     commandLine 'node', file('src/perf/report.cjs').absolutePath, game.absolutePath, 'strict'
 }
+tasks.register('perfVerifyBobbing', JavaExec) {
+    group = 'verification'
+    description = 'Compare the stationary and bobbed shell screenshots from the isolated bobbing suite.'
+    mustRunAfter 'runPerfClient'
+    classpath = sourceSets.perf.output
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    mainClass = 'dev.anvilcraft.powertest.BobbingCheck'
+    args game.absolutePath
+}
