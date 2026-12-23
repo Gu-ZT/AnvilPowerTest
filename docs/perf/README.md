@@ -96,7 +96,7 @@ node test/src/perf/trace.cjs test/build/perf/run
 node test/src/perf/trace.cjs test/build/perf/run chunks
 ```
 
-[PerfTrace](../../test/src/perf/java/dev/anvilcraft/powertest/PerfTrace.java) 写出 `run/trace.csv`（纳秒及调用次数）。[trace.cjs](../../test/src/perf/trace.cjs) 先对齐 `ticks.csv` 或 `chunks.csv`，再从每场选择建场、拔插、存档及峰值所在区间，输出 `test/build/perf/trace-report.csv`（毫秒）。`reason` 标记选中原因。同一行的各列来自同一区间，不能用不同区间的最大值来拼接长刻。
+[PerfTrace](../../test/src/perf/java/dev/anvilcraft/powertest/PerfTrace.java) 写出 `run/trace.csv`（纳秒及调用次数）。新计时区间可在隔离客户端初始化时通过 `PerfTrace.register("my_phase")` 注册，保存返回对象并在服务端线程调用 `time` 或配对的 `begin` / `end`。名称用小写字母开头，只含小写字母、数字和下划线。打开 CSV 时按注册顺序冻结列，重复或迟到的注册会报错。[trace.cjs](../../test/src/perf/trace.cjs) 先对齐 `ticks.csv` 或 `chunks.csv`，再从每场选择建场、拔插、存档及峰值所在区间，输出 `test/build/perf/trace-report.csv`（毫秒）。`reason` 标记选中原因。同一行的各列来自同一区间，不能用不同区间的最大值来拼接长刻。
 
 - `interval` 是相邻两次服务端 Post 采样间隔，包括空闲、刻间任务和上一次 Post 驱动的操作。`tick` 是游戏对本刻的计时。`setup` / `attach` / `detach` 由上一次 Post 发起；区块测试的手动保存同理。自动存档则在游戏刻内。
 - `host` 包含宿主创建和端口暂存；`blocks` 包含上一场的清理，`drones` 是生成移动实体。`commit` 是图结算（含 `rebuild`），`dispatch` 是批次通知（含 `view`）。`view` 计 `RangeSource.publish` 调用，不代表实际发包数量。常规报告里的 `commit_ms` 是建场总时间减去宿主时间，**包含通知**。
