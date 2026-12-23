@@ -14,7 +14,8 @@ public final class PreciseWait {
     /// @param blocker 原版等待器传入的阻塞标识
     /// @param waitNanos 原版请求的等待纳秒数
     public static void park(Object blocker, long waitNanos) {
-        if (!Boolean.getBoolean("power.preciseWait") || waitNanos <= 0) {
+        if (!Boolean.getBoolean("power.preciseWait") || !Thread.currentThread().getName().equals("Server thread")
+            || waitNanos <= 0) {
             LockSupport.parkNanos(blocker, waitNanos);
             return;
         }
