@@ -101,3 +101,19 @@ tasks.register('perfVerifyBobbing', JavaExec) {
     mainClass = 'dev.anvilcraft.powertest.BobbingCheck'
     args game.absolutePath
 }
+def verifyNearImages = tasks.register('perfVerifyNearImages', JavaExec) {
+    group = 'verification'
+    description = 'Check visible links and both sides of the shell in the fixed near-suite screenshots.'
+    mustRunAfter 'runPerfClient'
+    classpath = sourceSets.perf.output
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    mainClass = 'dev.anvilcraft.powertest.NearImageCheck'
+    args game.absolutePath
+}
+tasks.register('perfVerifyNear', Exec) {
+    dependsOn verifyNearImages
+    group = 'verification'
+    description = 'Validate matching near and far relay workloads and report frame and tick times.'
+    mustRunAfter 'runPerfClient'
+    commandLine 'node', file('src/perf/near.cjs').absolutePath, game.absolutePath
+}

@@ -34,6 +34,11 @@ final class SurfaceOrder {
             if (ranges.get(local) instanceof Sphere sphere) {
                 double radius = sphere.radius() * 0.5;
                 int count = this.collect(local, nearby, 0, 0, this.order.length, radius);
+                // 半径 3、间距 2 的中继会错过全部邻球。近邻不足时再扩到一倍半径；
+                // 密集大网保留原来的小搜索圈，避免较远的球先占满定长表。
+                if (count < 4) {
+                    count = this.collect(local, nearby, 0, 0, this.order.length, sphere.radius());
+                }
                 this.neighbors[i] = Arrays.copyOf(nearby, count);
             }
         }

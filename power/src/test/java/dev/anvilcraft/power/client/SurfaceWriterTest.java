@@ -83,6 +83,30 @@ class SurfaceWriterTest {
     }
 
     @Test
+    void radiusThreeSheetClipsInnerProxiesButLeavesTheOutsideUncut() {
+        var ranges = new ArrayList<PowerRange>();
+        for (int x = -2; x <= 2; x += 2) {
+            for (int z = -2; z <= 2; z += 2) {
+                ranges.add(new Sphere(new Vec3(x, 0, z), 3));
+            }
+        }
+        var batch = new GridRenderCache(12).surfaces(ranges, false);
+        var bytes = ByteBuffer.allocate(SurfaceWriter.bytes(ranges.size()));
+        new SurfaceWriter(bytes, Vec3.ZERO, ranges.size()).write(batch);
+        for (int leaf = 0; leaf < ranges.size(); leaf++) {
+            var center = ranges.get(batch.order().index(leaf)).center();
+            int low = (9 + SurfaceWriter.STRIDE * leaf) * 16;
+            int high = low + 16;
+            assertEquals(center.x == -2 ? -5 : center.x - 1, bytes.getFloat(low));
+            assertEquals(center.x == 2 ? 5 : center.x + 1, bytes.getFloat(high));
+            assertEquals(-3, bytes.getFloat(low + 4));
+            assertEquals(3, bytes.getFloat(high + 4));
+            assertEquals(center.z == -2 ? -5 : center.z - 1, bytes.getFloat(low + 8));
+            assertEquals(center.z == 2 ? 5 : center.z + 1, bytes.getFloat(high + 8));
+        }
+    }
+
+    @Test
     void onlyStrictlyContainedBoxesHaveEmptyProxies() {
         var box = new OrientedBox(Vec3.ZERO, new Vec3(1, 1, 3), new Quaterniond().rotationY(0.5));
         var grid = new GridRenderCache(90);

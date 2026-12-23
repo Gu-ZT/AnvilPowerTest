@@ -128,7 +128,7 @@ public final class GameScale {
             mc.options.renderDistance().set(baseline ? 16 : 22);
             mc.options.simulationDistance().set(baseline ? 12 : 20);
             PowerDrone.radius = Double.parseDouble(System.getProperty("power.radius", "32"));
-            if (BOBBING) {
+            if (BOBBING || NearProbe.ENABLED) {
                 mc.options.bobView().set(true);
                 mc.options.renderDistance().set(8);
                 mc.options.simulationDistance().set(6);
@@ -175,6 +175,11 @@ public final class GameScale {
             if (!ready) {
                 ready = true;
                 request = 0;
+            }
+            if (NearProbe.ENABLED) {
+                mc.player.setYRot(NearProbe.YAW);
+                mc.player.setXRot(NearProbe.PITCH);
+                return;
             }
             mc.player.setYRot(0);
             mc.player.setXRot(VisibilityProbe.ENABLED ? VisibilityProbe.pitch(active) : 90);
@@ -245,8 +250,12 @@ public final class GameScale {
                 return;
             }
             if (serverStage == 0) {
+                server.getPlayerList().getPlayers().getFirst().setGameMode(GameType.SPECTATOR);
+            }
+            if (NearProbe.ENABLED) {
+                NearProbe.position(server.getPlayerList().getPlayers().getFirst(), level, serverStage);
+            } else if (serverStage == 0) {
                 var player = server.getPlayerList().getPlayers().getFirst();
-                player.setGameMode(GameType.SPECTATOR);
                 int height = "baseline".equals(System.getProperty("power.suite")) ? 192 : 272;
                 player.teleportTo(level, 0.5, BOBBING ? 108 : height, 0.5, Set.of(), 0, 90, true);
             }
@@ -365,7 +374,7 @@ public final class GameScale {
                 for (int x = 0; x < scene.width(); x++) {
                     int dx = x * scene.pitch() - (scene.width() - 1) * scene.pitch() / 2;
                     int dz = z * scene.pitch() - (scene.depth() - 1) * scene.pitch() / 2;
-                    var pos = new BlockPos(dx, BOBBING ? 96 : y * scene.pitch(), dz);
+                    var pos = new BlockPos(dx, BOBBING || NearProbe.ENABLED ? 96 : y * scene.pitch(), dz);
                     places.add(pos);
                     if (dx * dx + dz * dz < 115 * 115) {
                         eligible.add(pos);

@@ -51,6 +51,7 @@ record PerfScene(int width, int depth, int layers, int pitch, int moving, String
                 result.add(new PerfScene(32, 32, 2, 8, 512, "full", seconds));
             }
             case "visibility" -> VisibilityProbe.addScenes(result);
+            case "near" -> NearProbe.addScenes(result);
             case "bobbing" -> {
                 var scene = new PerfScene(3, 1, 1, 5, 0, "full", 2);
                 result.add(scene);
