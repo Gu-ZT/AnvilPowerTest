@@ -1,6 +1,6 @@
 package dev.anvilcraft.powertest;
 
-/// 把帧时和同一帧的提取、提交、跟踪数一起交给服务器线程，而不是拼接独立峰值。
+/// 将单帧耗时与同一帧的提取、提交耗时及跟踪数量打包传给服务器线程，保持同帧指标对应一致。
 record FramePeak(long duration, long extract, long submit, int tracked, long uptime) {
     static final FramePeak EMPTY = new FramePeak(0, 0, 0, 0, 0);
 

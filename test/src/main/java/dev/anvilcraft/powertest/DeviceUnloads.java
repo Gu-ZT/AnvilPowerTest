@@ -19,6 +19,9 @@ public final class DeviceUnloads {
 
     private DeviceUnloads() {}
 
+    /// 在单次区块卸载调用期间收集待断开的电网端口，并在调用结束后按电网批量提交。
+    ///
+    /// @param unload 区块卸载操作
     public static void drain(Runnable unload) {
         drainChanges(() -> {
             unload.run();
@@ -26,6 +29,10 @@ public final class DeviceUnloads {
         });
     }
 
+    /// 在单次区块卸载调用期间收集待断开的电网端口，返回卸载回调结果并按电网批量提交。
+    ///
+    /// @param unload 返回是否有变更的区块卸载操作
+    /// @return 卸载回调的返回值
     public static boolean drainChanges(BooleanSupplier unload) {
         if (ACTIVE.get() != null) {
             return unload.getAsBoolean();

@@ -34,23 +34,36 @@ import java.util.Set;
 @EventBusSubscriber(modid = AnvilPowerTest.ID, value = Dist.CLIENT)
 public final class PowerRangeRenderEvents {
     private static final int LINK_CULL_THRESHOLD = 512;
+    /// 是否显示电网范围外壳。
     public static boolean showRanges = true;
+    /// 是否显示连线中继连线。
     public static boolean showLinks = true;
     private static final boolean ANALYTIC = !Boolean.getBoolean("anvilpower.cpuRenderer");
     private static final RangePipeline PIPELINE = new RangePipeline();
     private static final PowerRangeRenderer RENDERER = new PowerRangeRenderer();
     private static final PowerRangeVisibility VISIBILITY = new PowerRangeVisibility();
+    /// 当前帧进入裁剪前的候选连线总数。
     public static int candidateLinks;
+    /// 当前帧实际提交绘制的连线数。
     public static int emittedLinks;
+    /// 当前连线拓扑结果的帧龄。
     public static long linkAge;
+    /// 当前帧实际绘制的范围外壳数量。
     public static int drawnRanges;
     private static final EnumSet<OitStage> STAGES = EnumSet.noneOf(OitStage.class);
+    /// 当前帧执行的改进透明度（OIT）通道次数。
     public static int oitPasses;
+    /// 当前启用的可见性剔除模式名称。
     public static String cullingMode = "frustum";
+    /// 当前帧参与可见性判定的候选范围总数。
     public static int cullingCandidates;
+    /// 当前帧通过可见性判定的范围数量。
     public static int cullingVisible;
+    /// 当前帧被视锥剔除排除的范围数量。
     public static int cullingFrustumRejected;
+    /// 当前帧执行遮挡剔除测试的范围数量。
     public static int cullingOcclusionTests;
+    /// 当前帧被遮挡剔除排除的范围数量。
     public static int cullingOcclusionRejected;
     private static final ContextKey<PowerRangeFrame> RANGES = new ContextKey<>(
         Identifier.fromNamespaceAndPath(AnvilPowerTest.ID, "ranges"));
@@ -58,10 +71,15 @@ public final class PowerRangeRenderEvents {
     private PowerRangeRenderEvents() {}
 
     /// 在下一帧提取前切换实验模式，不重建中继拓扑。
+    ///
+    /// @param mode 可见性剔除模式名称
     public static void setCullingMode(String mode) {
         VISIBILITY.setMode(mode);
     }
 
+    /// 在渲染提取阶段收集可见范围源、构建本帧几何快照并记录剔除统计。
+    ///
+    /// @param event 世界渲染状态提取事件
     @SubscribeEvent
     public static void extract(ExtractLevelRenderStateEvent event) {
         candidateLinks = 0;
@@ -145,6 +163,9 @@ public final class PowerRangeRenderEvents {
         event.getRenderState().setRenderData(RANGES, frame);
     }
 
+    /// 准备解析渲染管线并提交自定义连线与边框几何。
+    ///
+    /// @param event 自定义几何提交事件
     @SubscribeEvent
     public static void submit(SubmitCustomGeometryEvent event) {
         var state = event.getLevelRenderState();
@@ -157,6 +178,9 @@ public final class PowerRangeRenderEvents {
         }
     }
 
+    /// 注册解析外壳所需的自定义渲染管线。
+    ///
+    /// @param event 渲染管线注册事件
     @SubscribeEvent
     public static void pipelines(RegisterRenderPipelinesEvent event) {
         if (ANALYTIC) {
@@ -164,6 +188,9 @@ public final class PowerRangeRenderEvents {
         }
     }
 
+    /// 在普通透明阶段绘制解析外壳。
+    ///
+    /// @param event 半透明特性后置渲染事件
     @SubscribeEvent
     public static void classic(RenderLevelStageEvent.AfterTranslucentFeatures event) {
         if (ANALYTIC) {
@@ -171,6 +198,9 @@ public final class PowerRangeRenderEvents {
         }
     }
 
+    /// 在改进透明度（OIT）各子阶段绘制解析外壳并记录通道数。
+    ///
+    /// @param event OIT 半透明阶段渲染事件
     @SubscribeEvent
     public static void improved(RenderLevelStageEvent.OitTranslucent event) {
         if (ANALYTIC) {
@@ -181,17 +211,26 @@ public final class PowerRangeRenderEvents {
         }
     }
 
+    /// 结束当前世界帧的解析管线状态。
+    ///
+    /// @param event 世界渲染结束事件
     @SubscribeEvent
     public static void finish(RenderLevelStageEvent.AfterLevel event) {
         PIPELINE.finish();
     }
 
+    /// 玩家退出世界时释放管线资源并清空缓存。
+    ///
+    /// @param event 客户端登出事件
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         PIPELINE.close();
         RENDERER.clear();
     }
 
+    /// 游戏关闭时释放渲染缓存与管线资源。
+    ///
+    /// @param event 游戏关闭事件
     @SubscribeEvent
     public static void shutdown(GameShuttingDownEvent event) {
         RENDERER.clear();

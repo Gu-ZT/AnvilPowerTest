@@ -9,4 +9,8 @@ import org.jspecify.annotations.Nullable;
 public final class PowerDroneRenderState extends EntityRenderState {
     final BlockModelRenderState core = new BlockModelRenderState();
     @Nullable BlockState renderedState;
+
+    /// 创建空的无人机渲染状态。
+    public PowerDroneRenderState() {
+    }
 }

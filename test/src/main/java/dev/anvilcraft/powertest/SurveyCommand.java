@@ -17,8 +17,15 @@ import java.util.Optional;
 import java.util.Set;
 
 /// 只处理主动请求的同维度旁观巡检；不替换原版传送，不跨服务器或玩家保留请求。
+///
+/// @param dimension 发起巡检时所在的维度键
+/// @param target 巡检目标位置
+/// @param started 发起巡检时的服务端游戏刻
 @EventBusSubscriber(modid = AnvilPowerTest.ID)
 public record SurveyCommand(ResourceKey<Level> dimension, SurveyDestination target, int started) {
+    /// 注册 `/power_survey` 旁观巡检命令。
+    ///
+    /// @param event 命令注册事件
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("power_survey")
@@ -42,6 +49,9 @@ public record SurveyCommand(ResourceKey<Level> dimension, SurveyDestination targ
             })));
     }
 
+    /// 在玩家刻末尾推进当前挂起的巡检预加载与传送流程。
+    ///
+    /// @param event 玩家后置刻事件
     @SubscribeEvent
     public static void tick(PlayerTickEvent.Post event) {
         if (event.getEntity() instanceof ServerPlayer player) {

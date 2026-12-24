@@ -20,6 +20,12 @@ public final class GridMeter {
         }
     }
 
+    /// 在客户端状态栏显示电网编号、元件数、发电量、用电量与余量。
+    ///
+    /// @param id 电网编号
+    /// @param size 电网内元件总数
+    /// @param generation 电网总发电量
+    /// @param demand 电网总用电量
     @RemoteCallable(validator = ClientboundRpcValidator.class)
     public static void display(long id, int size, long generation, long demand) {
         Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable(

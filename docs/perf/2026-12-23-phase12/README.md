@@ -9,7 +9,7 @@
 - [自动存档预算](../../../test/src/main/java/dev/anvilcraft/powertest/AutosaveBudget.java)只在 `perf.reserve=true`、非专服、单人、未发布到局域网、恰有一个玩家、未暂停、未冻结、未冲刺且正常 20 TPS 时启用。它不改变自动存档计数、存档调用、NeoForge 事件、玩家文件或普通客户端默认行为。
 - [服务器等待包装](../../../test/src/main/java/dev/anvilcraft/powertest/mixin/ServerSaveMixin.java)临时调整当前 `waitUntilNextTick()` 可见的两个绝对截止时间，最多提前 44 ms；`finally` 中恢复原值，避免累计漂移。这个方案会把等待从当前刻移到下一刻，因此不能只看当前 Post，必须同时检查 `Pre`。
 - [连续记录器](../../../test/src/perf/java/dev/anvilcraft/powertest/Continuity.java)、[服务端采样](../../../test/src/perf/java/dev/anvilcraft/powertest/GameScale.java)和[严格校验器](../../../test/src/perf/continuity.cjs)新增 `pre_ns`、`pre_max_ms`、`peak_pre_tick` 和 `long_pres`。旧版三时钟文件仍可验证，但新旧 ticks/span 文件不能混用。
-- `reserve` 与 `snapshot` 相互独立。快照仍只用于可丢弃的压测世界；写入使用原版同样的同步落盘标志，不能据此推断普通世界存档变为异步。
+- `reserve` 与 `snapshot` 相互独立。快照仍只用于可丢弃的压测世界；写入使用原版同样的同步写入磁盘标志，普通世界存档仍保持同步。
 
 ## 正式复测条件
 
@@ -59,7 +59,7 @@
 
 - 这一实验只解决了已定位的“自动存档刻与上一刻空闲重叠”场景，不会让磁盘 IO 变快，也不处理手动保存、停服保存、专服、局域网开放世界或非 20 TPS 状态。
 - 临时提前截止时间会将一部分等待移到下一刻，所以 `Pre` 和 `Post` 必须同时通过；默认配置仍关闭该实验。若产品要求每刻严格等间距，应保持 `reserve=false`。
-- 之前区块离开 / 返回对照中仍有未归因的系统调度尖峰：单层返回曾记录 114.37 ms，双层原地曾记录 105.37 ms；它们不是自动存档窗口，也没有记录到电网接断线、存档或安全点重合。下一阶段继续针对这个场景，而不是把第十二阶段结果扩展到区块旅行。
+- 之前区块离开 / 返回对照中仍有未归因的系统调度尖峰：单层返回曾记录 114.37 ms，双层原地曾记录 105.37 ms；它们不是自动存档窗口，也没有记录到电网接断线、存档或安全点重合。下一阶段继续针对该场景单独验证。
 
 ## 验证
 

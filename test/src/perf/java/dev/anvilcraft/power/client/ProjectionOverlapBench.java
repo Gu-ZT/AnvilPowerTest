@@ -36,7 +36,7 @@ public final class ProjectionOverlapBench {
         this.parallel = parallel;
     }
 
-    /// 回放相同运动序列，比较顺序和一份在途任务的耗时，并核对每帧所有端点及外壳上传字节。
+    /// 回放相同运动序列，比较顺序执行与单份并行任务的耗时，并核对每帧所有端点及外壳上传字节。
     ///
     /// @param out 输出单层、双层数据的 CSV 流
     public static void run(PrintWriter out) {

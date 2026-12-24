@@ -11,6 +11,11 @@ public final class AutosaveBudget {
 
     private AutosaveBudget() {}
 
+    /// 计算本次自动存档刻可提前借用的纳秒时间，未开启或条件不满足时返回 `0`。
+    ///
+    /// @param server 当前服务端实例
+    /// @param deadline 下一刻计划开始的纳秒时间戳
+    /// @return 可提前借用的纳秒数
     public static long lead(MinecraftServer server, long deadline) {
         if (!Boolean.getBoolean("anvilpowertest.reserve") || server.isDedicatedServer() || !server.isSingleplayer()
             || server.isPublished() || server.getPlayerCount() != 1 || server.isPaused()) {

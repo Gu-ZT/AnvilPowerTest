@@ -18,6 +18,9 @@ public final class PowerDroneRenderer extends EntityRenderer<PowerDrone, PowerDr
     private static final BlockDisplayContext DISPLAY = BlockDisplayContext.create();
     private final BlockModelResolver models;
 
+    /// 创建无人机实体渲染器并缓存方块模型解析器。
+    ///
+    /// @param context 实体渲染器上下文
     public PowerDroneRenderer(EntityRendererProvider.Context context) {
         super(context);
         this.models = context.getBlockModelResolver();

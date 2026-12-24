@@ -6,6 +6,10 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 
 /// 方块和实体共用的显示快照。位置由原版实体追踪同步，服务端只发送电网和设备状态。
+///
+/// @param gridId 所属电网编号
+/// @param deficit 电网是否处于缺电状态
+/// @param state 打包后的点亮标记与朝向索引
 public record GridView(long gridId, boolean deficit, BoolAndInt state) {
     static final GridView EMPTY = new GridView(0, false, new BoolAndInt(false, 0));
     static final StreamCodec<ByteBuf, GridView> STREAM_CODEC = StreamCodec.composite(
@@ -15,10 +19,16 @@ public record GridView(long gridId, boolean deficit, BoolAndInt state) {
         GridView::new
     );
 
+    /// 返回设备当前是否处于点亮工作状态。
+    ///
+    /// @return 设备点亮时返回 `true`
     public boolean lit() {
         return this.state.bool();
     }
 
+    /// 返回设备的姿态朝向索引。
+    ///
+    /// @return 姿态索引
     public int orientation() {
         return this.state.integer();
     }

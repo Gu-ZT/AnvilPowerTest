@@ -94,7 +94,9 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
         this.attach();
     }
 
-    /// 只查客户端区块缓存，不请求加载；ClientLevel.hasChunk 在该版本始终为 true。
+    /// 只查客户端区块缓存，不请求加载；`ClientLevel.hasChunk` 在该版本始终为 `true`。
+    ///
+    /// @return 方块实体仍在客户端已缓存区块内且未移除时返回 `true`
     public boolean inClientCache() {
         return !this.isRemoved() && this.level != null && this.level.isClientSide() && this.level.getChunkSource().hasChunk(
             SectionPos.blockToSectionCoord(this.worldPosition.getX()), SectionPos.blockToSectionCoord(this.worldPosition.getZ()));

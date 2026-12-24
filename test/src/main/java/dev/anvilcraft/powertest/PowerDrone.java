@@ -41,6 +41,9 @@ public final class PowerDrone extends Entity implements RangeSource {
         this.phase = Math.floorMod(value, PERIOD);
     }
 
+    /// 判断当前移动实体是否为中继器类型（含普通移动中继与移动连线中继）。
+    ///
+    /// @return 为中继器实体时返回 `true`
     public boolean isRelay() {
         return AnvilPowerTest.RELAY_DRONE.is(this) || this.isLinkRelay();
     }

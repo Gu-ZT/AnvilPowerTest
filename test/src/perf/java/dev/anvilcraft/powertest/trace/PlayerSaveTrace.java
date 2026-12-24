@@ -11,7 +11,7 @@ import net.minecraft.world.level.storage.PlayerDataStorage;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/// 只在独立诊断运行区分玩家保存的三次同步调用，不替换落盘或事件通知。
+/// 只在独立诊断运行中区分玩家保存的三次同步调用，不改动磁盘写入或事件通知。
 @Mixin(PlayerList.class)
 abstract class PlayerSaveTrace {
     @WrapOperation(

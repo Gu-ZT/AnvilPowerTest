@@ -21,6 +21,9 @@ import java.util.function.Consumer;
 
 /// 在真实服务端世界中验证方块加载、同刻通知和实体生命周期。
 public final class PowerGameTests {
+    private PowerGameTests() {
+    }
+
     static void register(Registrum registrum, IEventBus bus) {
         Map<String, Consumer<GameTestHelper>> cases = Map.of(
             "survey_budget", PowerGameTests::surveyBudget,
@@ -45,10 +48,13 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证巡检区块预加载票与卸载限流预算规则。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void surveyBudget(GameTestHelper test) {
         var target = new SurveyDestination(Vec3.atCenterOf(test.absolutePos(new BlockPos(4, 2, 4))));
         test.succeedWhen(() -> {
-            test.assertTrue(target.prepare(test.getLevel()), "落点周围区块尚未就绪");
+            test.assertTrue(target.prepare(test.getLevel()), "目标位置周围区块尚未就绪");
             var budget = SurveyBudget.wrap(test.getLevel(), () -> false);
             test.assertTrue(budget instanceof SurveyBudget && !budget.getAsBoolean(), "不能延长引擎给出的空闲时间");
             var survey = (SurveyBudget) budget;
@@ -59,6 +65,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证旋转发电机开关切换与姿态旋转后的供电状态更新。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void rotateAndSwitch(GameTestHelper test) {
         BlockPos source = new BlockPos(4, 2, 4);
         BlockPos lamp = source.east(4);
@@ -78,6 +87,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证球形中继桥接、过载告警以及移除负载和中继后的恢复与拆网。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void overloadAndRemoveRelay(GameTestHelper test) {
         BlockPos generator = new BlockPos(2, 2, 5);
         BlockPos relay = generator.east(6);
@@ -104,6 +116,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证方块实体重建加载 NBT 后正确恢复发电机朝向且不产生重复端口。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void restoreOrientationAfterReplacement(GameTestHelper test) {
         BlockPos source = new BlockPos(4, 2, 4);
         BlockPos lamp = source.south(4);
@@ -130,6 +145,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证移动电源进出负载范围及移除后的实时供电通断。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void droneCrossesBoundary(GameTestHelper test) {
         BlockPos lamp = new BlockPos(7, 2, 5);
         test.setBlock(lamp, AnvilPowerTest.LAMP.get());
@@ -149,6 +167,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证移动中继不独立发电，以及桥接、拆网和缺电告警状态切换。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void mobileRelay(GameTestHelper test) {
         BlockPos source = new BlockPos(2, 2, 5);
         BlockPos lamp = source.east(8);
@@ -183,6 +204,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证同网方块各自持有独立显示附件且旧快照保持不可变。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void displaySnapshot(GameTestHelper test) {
         var pos = new BlockPos(4, 2, 4);
         test.setBlock(pos, AnvilPowerTest.GENERATOR.get());
@@ -203,6 +227,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证移动实体离开追踪分区后断网，以及同刻返回时立即恢复接入。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void resumeTracking(GameTestHelper test) {
         var pos = new BlockPos(4, 2, 4);
         test.setBlock(pos, AnvilPowerTest.RELAY.get());
@@ -222,6 +249,9 @@ public final class PowerGameTests {
         });
     }
 
+    /// 验证连线中继器的桥接、范围重叠判定与移动拆网行为。
+    ///
+    /// @param test GameTest 辅助上下文
     public static void linkRelays(GameTestHelper test) {
         BlockPos fixed = new BlockPos(2, 2, 5);
         BlockPos bridge = fixed.east(4);

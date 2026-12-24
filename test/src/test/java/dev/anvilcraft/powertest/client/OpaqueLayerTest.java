@@ -26,7 +26,7 @@ class OpaqueLayerTest {
         assertFalse(layer.hides(CENTER.move(0, 240, 0)));
         assertFalse(layer.hides(CENTER.move(0, 310, 0)));
         assertFalse(layer.hides(CENTER.move(440, 0, 0)));
-        // This one-cell slit is neither the center nor a corner of the projected box.
+        // 该单格缝隙既不在投影包围盒中心，也不在四角。
         layer.prepare(EYE, DOWN, p -> p.getY() == 264 && !(p.getX() == 1 && p.getZ() == 0));
         assertFalse(layer.hides(CENTER));
         assertTrue(layer.hides(CENTER.move(-168, 0, 0)));

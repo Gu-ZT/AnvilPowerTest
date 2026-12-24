@@ -20,7 +20,7 @@
 ## 保存边界和验证
 
 - [服务端入口](../../../test/src/main/java/dev/anvilcraft/powertest/mixin/ServerSaveMixin.java)只允许集成服务器显式开启后的静默、非强制、非 flush 保存。世界 NBT 与 NeoForge 附加数据仍在主线程构造。玩家、实体、区块及保存频率均未改动。
-- [单世界队列](../../../test/src/main/java/dev/anvilcraft/powertest/LevelFileQueue.java)在主线程压缩为独立字节数组，仅把临时文件写入和游戏的带备份、可回滚替换交给 IO 池。至多一份在途，不合并、不丢弃；若执行器拒绝提交，则退回同步保存。写入异常立即记录，不能把排队成功当作落盘成功。
+- [单世界队列](../../../test/src/main/java/dev/anvilcraft/powertest/LevelFileQueue.java)在主线程压缩为独立字节数组，仅把临时文件写入和游戏的带备份、可回滚替换交给 IO 池。至多一份未完成任务，不合并、不丢弃；若执行器拒绝提交，则退回同步保存。写入异常立即记录，不能把排队成功当作写入磁盘成功。
 - [存储入口](../../../test/src/main/java/dev/anvilcraft/powertest/mixin/LevelFileMixin.java)在下一次写入、游戏读取、备份、恢复、同步刷盘及释放世界锁前等待。此时仍可能阻塞。**异常断电或进程被终止时，尚未完成的快照可能丢失**；直接读取文件的其他模组或外部工具不经过这些入口。仅建议在可丢弃的测试世界试验。
 - 两场快照都在替换后重新读取文件，逐字节与提交内容核对，通过 564 / 562 字节。退出后四个世界的 `level.dat`、`level.dat_old` 均可解压，根为复合标签且含 `DataVersion`。未做断电模拟。两场快照往返的最大刻和最大帧均低于 100 ms，单层保存所在 Post 间隔已接近上限，冷建场仍超过 100 ms。
-- [3 个新增测试](../../../test/src/test/java/dev/anvilcraft/powertest/LevelFileQueueTest.java)覆盖提交后修改 NBT、落盘与前一份备份、读写屏障、执行器拒绝和 IO 失败后恢复。构建、10 个 GameTest 和代码规范检查通过。
+- 当时编写的 3 个队列测试覆盖提交后修改 NBT、磁盘写入与前一份备份、读写屏障、执行器拒绝和 IO 失败后恢复。构建、10 个 GameTest 和代码规范检查通过。
