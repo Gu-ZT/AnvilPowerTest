@@ -101,7 +101,8 @@ public final class PowerRangeRenderEvents {
         var level = event.getLevel();
         VISIBILITY.beginFrame(event);
         float partialTick = event.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-        Map<Long, List<PowerRange>> groups = new LinkedHashMap<>();
+        Map<Long, List<PowerRange>> supplies = new LinkedHashMap<>();
+        Map<Long, List<PowerRange>> transmissions = new LinkedHashMap<>();
         Map<Long, List<PowerRange>> relays = new LinkedHashMap<>();
         Map<Long, List<RelayPoint>> points = new LinkedHashMap<>();
         Set<Long> deficits = new HashSet<>();
@@ -111,37 +112,47 @@ public final class PowerRangeRenderEvents {
             if (gridId == 0) {
                 continue;
             }
-            PowerRange range = source.displayRange(partialTick);
+            var ranges = source.displayRanges(partialTick);
+            PowerRange range = ranges.transmission();
+            PowerRange supply = ranges.supply();
             // 先按电网收齐连线点，再做外壳视锥剔除，避免转动镜头时对角线跳变。
-            if (showLinks && source.isLinkRelay()) {
+            if (showLinks && source.isLinkRelay() && range != null) {
                 if (ANALYTIC) {
                     points.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(new RelayPoint(source.sourceId(), range));
                 } else {
                     relays.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
                 }
             }
-            if (VISIBILITY.isVisible(event.getFrustum(), range)) {
-                List<PowerRange> visible = groups.computeIfAbsent(gridId, ignored -> new ArrayList<>());
-                if (showRanges) {
-                    visible.add(range);
+            boolean visible = supply != null && VISIBILITY.isVisible(event.getFrustum(), supply);
+            if (visible && showRanges) {
+                supplies.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(supply);
+            }
+            if (view.splitRanges() && range != null) {
+                boolean wireVisible = range == supply ? visible : VISIBILITY.isVisible(event.getFrustum(), range);
+                if (wireVisible && showRanges) {
+                    transmissions.computeIfAbsent(gridId, ignored -> new ArrayList<>()).add(range);
                 }
-                if (view.deficit()) {
-                    deficits.add(gridId);
-                }
+                visible = visible || wireVisible;
+            }
+            if (visible && view.deficit()) {
+                deficits.add(gridId);
+            }
+            if (visible && !showRanges) {
+                supplies.putIfAbsent(gridId, List.of());
             }
         }
         // 已跟踪的端点独立于外壳。完全遮挡、仅连线、两端都在画外时都不能清空拓扑。
         if (showLinks && VISIBILITY.keepLinkGroups()) {
             var ids = ANALYTIC ? points.keySet() : relays.keySet();
             for (long id : ids) {
-                groups.putIfAbsent(id, List.of());
+                supplies.putIfAbsent(id, List.of());
             }
         }
         PowerRangeFrame frame;
         if (ANALYTIC) {
-            frame = RENDERER.extractAnalytic(groups, points, deficits, level.getGameTime(), partialTick);
+            frame = RENDERER.extractAnalytic(supplies, transmissions, points, deficits, level.getGameTime(), partialTick);
         } else {
-            frame = RENDERER.extract(groups, relays, deficits, level.getGameTime(), partialTick);
+            frame = RENDERER.extract(supplies, transmissions, relays, deficits, level.getGameTime(), partialTick);
         }
         PowerRangeVisibilityStats stats = VISIBILITY.stats();
         candidateLinks = frame.linkCount();

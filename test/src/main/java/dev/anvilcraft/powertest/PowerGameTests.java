@@ -28,6 +28,7 @@ public final class PowerGameTests {
         Map<String, Consumer<GameTestHelper>> cases = Map.of(
             "survey_budget", PowerGameTests::surveyBudget,
             "rotate_and_switch", PowerGameTests::rotateAndSwitch,
+            "supply_coverage", PowerGameTests::supplyCoverage,
             "overload_and_remove_relay", PowerGameTests::overloadAndRemoveRelay,
             "restore_orientation", PowerGameTests::restoreOrientationAfterReplacement,
             "drone_crosses_boundary", PowerGameTests::droneCrossesBoundary,
@@ -83,6 +84,43 @@ public final class PowerGameTests {
             generator.adjustGenerator(false);
             test.assertBlockProperty(lamp, BlockStateProperties.LIT, false);
             test.assertTrue(generator.grid().size() == 1, "旋转后负载仍连接到发电机");
+            test.succeed();
+        });
+    }
+
+    /// 验证输电塔切换局部供电和移除配电站时的负载、过载及分层显示状态。
+    ///
+    /// @param test GameTest 辅助上下文
+    public static void supplyCoverage(GameTestHelper test) {
+        BlockPos generator = new BlockPos(1, 2, 4);
+        BlockPos tower = generator.east(6);
+        BlockPos near = tower.south(2);
+        BlockPos station = tower.east(4);
+        BlockPos far = tower.east(5);
+        test.setBlock(generator, AnvilPowerTest.GENERATOR.get());
+        test.setBlock(tower, AnvilPowerTest.TRANSMITTER.get());
+        test.setBlock(near, AnvilPowerTest.LAMP.get());
+        test.setBlock(station, AnvilPowerTest.DISTRIBUTOR.get());
+        test.setBlock(far, AnvilPowerTest.LAMP.get());
+        test.runAfterDelay(3, () -> {
+            final var wire = test.getBlockEntity(tower, DeviceBlockEntity.class);
+            var load = test.getBlockEntity(near, DeviceBlockEntity.class);
+            var source = test.getBlockEntity(generator, DeviceBlockEntity.class);
+            test.assertTrue(load.grid().size() == 5 && load.grid().demand() == 6, "未覆盖的负载应当入网并排除需求：" + load.grid());
+            test.assertTrue(source.view().splitRanges(), "纯传电塔应使全网显示两套范围");
+            test.assertBlockProperty(near, BlockStateProperties.LIT, false);
+            test.assertBlockProperty(far, BlockStateProperties.LIT, true);
+            wire.toggleSupply();
+            test.assertTrue(!source.view().splitRanges() && source.view().deficit(), "开启局部供电后应切换为单层并过载");
+            test.assertTrue(load.grid().demand() == 12, "受覆盖的负载应保留全部需求");
+            test.assertBlockProperty(near, BlockStateProperties.LIT, false);
+            test.assertBlockProperty(far, BlockStateProperties.LIT, false);
+            test.destroyBlock(station);
+            test.assertBlockProperty(near, BlockStateProperties.LIT, true);
+            test.assertBlockProperty(far, BlockStateProperties.LIT, false);
+            wire.toggleSupply();
+            test.assertTrue(source.view().splitRanges() && load.grid().demand() == 0, "关闭局部供电后应恢复传电层");
+            test.assertBlockProperty(near, BlockStateProperties.LIT, false);
             test.succeed();
         });
     }

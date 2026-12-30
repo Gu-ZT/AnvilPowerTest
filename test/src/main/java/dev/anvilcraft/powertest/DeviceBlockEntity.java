@@ -6,11 +6,13 @@ import dev.anvilcraft.power.Power;
 import dev.anvilcraft.power.PowerNetworkListener;
 import dev.anvilcraft.power.PowerPort;
 import dev.anvilcraft.power.PowerRange;
+import dev.anvilcraft.power.PowerRanges;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -29,16 +31,24 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     private @Nullable PowerPort port;
     private int orientation;
     private boolean disabled;
-    private PowerRange range;
+    private boolean localSupply;
+    private PowerRanges ranges;
     private int workTicks;
 
     DeviceBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
-        this.range = this.createRange();
+        this.ranges = this.createRanges();
     }
 
-    private PowerRange createRange() {
+    private PowerRanges createRanges() {
         Vec3 center = Vec3.atCenterOf(this.worldPosition);
+        var body = OrientedBox.cube(center, 0.5);
+        if (this.getBlockState().is(AnvilPowerTest.TRANSMITTER)) {
+            return new PowerRanges(body, new Sphere(center, 6), this.localSupply ? new Sphere(center, 2) : null);
+        }
+        if (this.getBlockState().is(AnvilPowerTest.DISTRIBUTOR)) {
+            return new PowerRanges(body, null, new Sphere(center, 3));
+        }
         if (this.getBlockState().is(AnvilPowerTest.GENERATOR)) {
             Quaterniond rotation = switch (this.orientation) {
                 case 1 -> new Quaterniond().rotationY(Math.PI / 4);
@@ -46,12 +56,14 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
                 case 3 -> new Quaterniond().rotationY(-Math.PI / 4).rotateZ(Math.PI / 6);
                 default -> new Quaterniond();
             };
-            return new OrientedBox(center, new Vec3(4.5, 1.5, 1.5), rotation);
+            var box = new OrientedBox(center, new Vec3(4.5, 1.5, 1.5), rotation);
+            return new PowerRanges(body, box, box);
         }
         if (this.getBlockState().is(AnvilPowerTest.RELAY) || this.isLinkRelay()) {
-            return new Sphere(center, relayRadius);
+            var sphere = new Sphere(center, relayRadius);
+            return new PowerRanges(body, sphere, sphere);
         }
-        return OrientedBox.cube(center, 0.5);
+        return new PowerRanges(body, null, null);
     }
 
     @Override
@@ -65,13 +77,34 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
     }
 
     @Override
-    public PowerRange displayRange(float partialTick) {
-        int current = this.view().orientation();
-        if (this.orientation != current) {
-            this.orientation = current;
-            this.range = this.createRange();
+    public boolean localSupply() {
+        return this.localSupply;
+    }
+
+    @Override
+    public PowerRanges displayRanges(float partialTick) {
+        var snapshot = this.view();
+        if (this.orientation != snapshot.orientation() || this.localSupply != snapshot.localSupply()) {
+            this.orientation = snapshot.orientation();
+            this.localSupply = snapshot.localSupply();
+            this.ranges = this.createRanges();
         }
-        return this.range;
+        return this.ranges;
+    }
+
+    @Override
+    public PowerRange displayRange(float partialTick) {
+        PowerRanges visible = this.displayRanges(partialTick);
+        if (visible.transmission() != null) {
+            return visible.transmission();
+        }
+        return visible.supply() == null ? visible.body() : visible.supply();
+    }
+
+    void readMeter(Player player) {
+        if (this.port != null) {
+            GridMeter.send(player, this.port);
+        }
     }
 
     GridState grid() {
@@ -104,25 +137,35 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
 
     void attach() {
         if (this.level instanceof ServerLevel server && this.port == null) {
+            var listener = PowerNetworkListener.display((port, before, after) -> this.refreshDisplay(port, after));
             AnvilPowerTest.wiring.accept(1, () -> this.port = server.getData(AnvilPowerTest.NETWORK)
-                .connect(this.range, this.power(), PowerNetworkListener.display(this::onGridChanged)));
+                .connect(this.ranges, this.power(), listener));
         } else if (this.level != null && this.inClientCache() && !this.getBlockState().is(AnvilPowerTest.LAMP)) {
             this.level.getData(AnvilPowerTest.SOURCES).add(this);
         }
     }
 
-    private void onGridChanged(PowerPort source, GridState before, GridState after) {
+    private void refreshDisplay(PowerPort source, GridState after) {
         if (after.size() == 0 || this.isRemoved() || !(this.level instanceof ServerLevel server) || !server.isLoaded(this.worldPosition)) {
             return;
         }
         BlockState state = this.getBlockState();
         boolean lit = !this.disabled && after.generation() > 0 && after.working();
+        if (state.is(AnvilPowerTest.LAMP)) {
+            lit = source.powered();
+        }
         if (state.getValue(BlockStateProperties.LIT) != lit) {
             server.setBlock(this.worldPosition, state.setValue(BlockStateProperties.LIT, lit), Block.UPDATE_CLIENTS);
         }
         if (!state.is(AnvilPowerTest.LAMP)) {
             this.publish(after, lit, this.orientation);
         }
+    }
+
+    void toggleSupply() {
+        this.localSupply = !this.localSupply;
+        this.refresh();
+        this.setChanged();
     }
 
     void adjustGenerator(boolean togglePower) {
@@ -133,20 +176,24 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
             this.disabled = !this.disabled;
         } else {
             this.orientation = (this.orientation + 1) % 4;
-            this.range = this.createRange();
         }
-        if (this.port != null) {
-            this.port.update(this.range, this.power());
-            // 旋转可能不改变拓扑或总功率，这时没有新的电网事件。
-            this.publish(this.grid(), this.getBlockState().getValue(BlockStateProperties.LIT), this.orientation);
-        }
+        this.refresh();
         this.setChanged();
     }
 
+    private void refresh() {
+        this.ranges = this.createRanges();
+        if (this.port != null) {
+            this.port.update(this.ranges, this.power());
+            // 旋转、切换局部供电或关闭并联发电机时，全网显示状态可能不变。
+            this.refreshDisplay(this.port, this.port.state());
+        }
+    }
+
     void tickLamp(ServerLevel server) {
-        if (this.grid().working() && ++this.workTicks >= 20) {
+        if (this.port != null && this.port.powered() && ++this.workTicks >= 20) {
             this.workTicks = 0;
-            Vec3 center = this.range.center();
+            Vec3 center = this.ranges.body().center();
             server.sendParticles(ParticleTypes.ELECTRIC_SPARK, center.x, center.y + 0.65, center.z, 4, 0.2, 0.05, 0.2, 0.02);
         }
     }
@@ -182,6 +229,7 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
         super.saveAdditional(output);
         output.putInt("Orientation", this.orientation);
         output.putBoolean("Disabled", this.disabled);
+        output.putBoolean("LocalSupply", this.localSupply);
     }
 
     @Override
@@ -189,10 +237,7 @@ public final class DeviceBlockEntity extends BlockEntity implements RangeSource 
         super.loadAdditional(input);
         this.orientation = Math.floorMod(input.getIntOr("Orientation", 0), 4);
         this.disabled = input.getBooleanOr("Disabled", false);
-        this.range = this.createRange();
-        if (this.port != null) {
-            this.port.update(this.range, this.power());
-            this.publish(this.grid(), this.getBlockState().getValue(BlockStateProperties.LIT), this.orientation);
-        }
+        this.localSupply = input.getBooleanOr("LocalSupply", false);
+        this.refresh();
     }
 }

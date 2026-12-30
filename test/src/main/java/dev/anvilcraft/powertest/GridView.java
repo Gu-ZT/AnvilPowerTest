@@ -9,12 +9,16 @@ import net.minecraft.network.codec.StreamCodec;
 ///
 /// @param gridId 所属电网编号
 /// @param deficit 电网是否处于缺电状态
+/// @param splitRanges 是否分层显示传电范围与供电范围
+/// @param localSupply 输电塔是否开启局部供电
 /// @param state 打包后的点亮标记与朝向索引
-public record GridView(long gridId, boolean deficit, BoolAndInt state) {
-    static final GridView EMPTY = new GridView(0, false, new BoolAndInt(false, 0));
+public record GridView(long gridId, boolean deficit, boolean splitRanges, boolean localSupply, BoolAndInt state) {
+    static final GridView EMPTY = new GridView(0, false, false, false, new BoolAndInt(false, 0));
     static final StreamCodec<ByteBuf, GridView> STREAM_CODEC = StreamCodec.composite(
         ByteBufCodecs.VAR_LONG, GridView::gridId,
         ByteBufCodecs.BOOL, GridView::deficit,
+        ByteBufCodecs.BOOL, GridView::splitRanges,
+        ByteBufCodecs.BOOL, GridView::localSupply,
         BoolAndInt.STREAM_CODEC, GridView::state,
         GridView::new
     );

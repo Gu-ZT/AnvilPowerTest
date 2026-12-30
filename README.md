@@ -23,8 +23,9 @@ AnvilPowerTest **0.2.0** 是面向 **Minecraft 26.4.1** 的电网实验项目。
 
 在允许命令的创造模式世界里，任选一种方式开始：
 
-- `/function anvilpowertest:kit`：领取七种测试物品，含 16 个连线中继器，也可从红石物品栏中获取。
+- `/function anvilpowertest:kit`：领取九种测试物品，含 16 个连线中继器，也可从红石物品栏中获取。
 - `/function anvilpowertest:demo`：领取物品，并在玩家南侧（+Z）布置球盒相交的发电机、中继和灯，投放两种移动设备。建议在超平坦世界面朝南执行。方块使用 `keep` 不覆盖已有方块；重复执行会额外投放实体。
+- `/function anvilpowertest:supply`：在南侧布置发电机、输电塔、配电站和两盏灯。默认只有配电站旁的灯亮，读表为发电 8、有效需求 6。潜行空手右击输电塔，局部供电覆盖另一盏灯，需求变为 12，两灯因过载熄灭。拆掉配电站，塔旁的灯立即亮起。再次关闭局部供电，需求降至 0。
 - `/function anvilpowertest:links`：在另一片空地上执行，在玩家南侧布置间距 4 格的 3 × 3 连线中继网格，在东侧投放一个来回移动的连线中继。建议站在地面执行，再飞到上方俯视。重复执行不会覆盖已有方块，但会再投放一个实体。
 
 | 设备 | 范围与功率 | 操作 |
@@ -32,9 +33,11 @@ AnvilPowerTest **0.2.0** 是面向 **Minecraft 26.4.1** 的电网实验项目。
 | 旋转发电机 | 有向盒，完整尺寸 9 × 3 × 3，发电 8 | 空手右击在 X 轴、水平 45°、Z 轴、斜向上四种姿态间循环。潜行空手右击开关输出，关闭时仍可中继 |
 | 球形中继器 | 球，半径 3，功率 0 | 空手右击查看电网编号、元件数、发电、用电和余量 |
 | 连线中继器 | 球，半径 3，功率 0 | 金色对角线图案。操作同球形中继器，额外参与同网三角化连线 |
+| 输电塔 | 传电半径 6，默认不供电 | 潜行空手右击切换半径 2 的局部供电。半径 6 的传电范围始终参与并网 |
+| 配电站 | 供电半径 3，不传电 | 用方块碰撞体积接入传电范围，只给本网供电，不桥接相邻电网 |
 | 负载灯 | 方块自身，需求 6 | 空手右击读表。正常供电时亮起，每累计工作 20 个游戏刻发出电火花 |
 | 移动电源投放器 | 发电机外观的球形实体，半径 2.5，发电 8 | 右击地面投放；沿 X 轴在两侧各 4 格内往返。空手右击实体暂停或继续，潜行空手右击移除 |
-| 移动中继投放器 | 中继器外观的球形实体，半径 2.5，发电与用电均为 0 | 操作和运动轨迹同移动电源，只桥接电网，不能单独点灯 |
+| 移动中继投放器 | 中继器外观的球形实体，半径 2.5，发电与用电均为 0 | 操作和运动轨迹同移动电源，同时传电和供电，需要外部发电才能点灯 |
 | 移动连线中继投放器 | 连线中继器外观的球形实体，半径 2.5，功率 0 | 操作同移动中继，连线端点随实体移动，离开重叠范围后断线 |
 
 以下距离都按方块中心计算。各组实验分开摆放，避免另一个电源改变结果。
@@ -54,20 +57,26 @@ AnvilPowerTest **0.2.0** 是面向 **Minecraft 26.4.1** 的电网实验项目。
 
 ### 1. 端口身份与世界位置
 
-旧版 `IPowerComponent` 用 `BlockPos` 表达固定元件，`DynamicPowerComponent` 单独接入动态负载，客户端还按方块坐标索引。这里把端口身份、范围和宿主生命周期分开。端口编号在一次接入期间稳定；位置始终为 `range.center()` 的 `Vec3`，允许同位置多个端口。方块传入 `Vec3.atCenterOf(pos)`，实体传入自身包围盒中心。
+旧版 `IPowerComponent` 用 `BlockPos` 表达固定元件，`DynamicPowerComponent` 单独接入动态负载，客户端还按方块坐标索引。这里把端口身份、范围和宿主生命周期分开。端口编号在一次接入期间稳定；位置取 `port.ranges().body().center()` 的 `Vec3`，允许同位置多个端口。方块传入 `Vec3.atCenterOf(pos)`，实体传入自身包围盒中心。
 
-每个 `ServerLevel` 通过不持久化的 NeoForge 附件持有一个 [PowerNetwork](power/src/main/java/dev/anvilcraft/power/PowerNetwork.java)。宿主在加载时接入，卸载、移除或换维度时 `close()`，重新加载时从自身存档创建新端口。端口编号和电网编号都不作为存档键。`network.at(point)` 用于按点查网，边界上可同时命中两个互不导通的网。
+每个 `ServerLevel` 通过不持久化的 NeoForge 附件持有一个 [PowerNetwork](power/src/main/java/dev/anvilcraft/power/PowerNetwork.java)。宿主在加载时接入，卸载、移除或换维度时 `close()`，重新加载时从自身存档创建新端口。端口编号和电网编号都不作为存档键。`network.at(point)` 查询传电范围，`network.supplyAt(point)` 查询供电范围。两者都包含边界，能同时命中多个独立电网。
+
+[PowerRanges](power/src/main/java/dev/anvilcraft/power/PowerRanges.java) 分别声明设备碰撞体积、传电范围和供电范围。后两项可各自传入 `null` 表示缺少该能力，也可以采用不同的形状、尺寸、朝向和偏移。`moveTo` 按碰撞体积中心整体平移。直接传单个 `PowerRange` 给 `connect` 或 `update` 表示三个体积共用这个范围。
 
 ```java
-PowerPort port = network.connect(new Sphere(center, 2.5), new Power(8, 0),
-    (source, before, after) -> updateIndicator(after.working()));
+var body = OrientedBox.cube(center, 0.5);
+var ranges = new PowerRanges(body, new Sphere(center, 32), new Sphere(center, 8));
+PowerPort port = network.connect(ranges, new Power(8, 2),
+    (source, before, after) -> updateIndicator(source.powered()));
 port.moveTo(nextCenter);
-port.setPower(new Power(4, 0));
-port.update(new OrientedBox(nextCenter, new Vec3(4.5, 1.5, 1.5), rotation), new Power(8, 0));
+port.setPower(new Power(4, 2));
+port.update(new PowerRanges(body.at(nextCenter), new Sphere(nextCenter, 32), null), Power.IDLE);
 port.close();
 ```
 
 上例中的 `network` 由宿主世界持有，`updateIndicator` 是宿主的状态显示逻辑。[PowerNetworkListener](power/src/main/java/dev/anvilcraft/power/PowerNetworkListener.java) 的首次回调可能先于 `connect` 返回，回调应使用参数 `source`，不要读取尚未赋值的宿主字段。
+
+只有传电范围互相重叠才会合并两个电网。无传电能力的设备按碰撞体积接入一个电网；同时接触多个传电端口时选择编号最小的端口。配电站通过传电范围取电，不能串接其他配电站来扩大传电范围。独立的发电兼供电设备能建立自己的供电区域。普通发电和用电端口没有接触传电范围时，也能通过碰撞体积接入覆盖它的供电区域，多个供电端口重叠时同样选编号最小的端口。
 
 ### 2. 旋转盒
 
@@ -105,13 +114,17 @@ RangeMesh.register(SideRelay.class, relay -> RangeMesh.of(relay.body()));
 
 ### 4. 实时功率与事件
 
-所有写入在同一世界线程完成。发电与用电分别为非负整数，全网分别用 `long` 汇总。`GridState` 包含电网编号、元件数、发电、用电；编号取成员中最小的端口编号。已接入且发电不小于用电时 `working()` 为真。灯在过载时保留原需求，防止停机撤销需求导致反复通断。
+所有写入在同一世界线程完成。发电与用电分别为非负整数，全网分别用 `long` 汇总。`GridState` 记录网号、成员数、总发电、有效需求和分层显示标志。网号取最小的传电端口编号，独立供电区使用供电设备的编号。孤立端口保留自身快照。`working()` 只表示有成员且发电不小于有效需求，负载工作时应读取 `port.powered()`。
+
+- `port.connected()` 表示已建立或接入电网。孤立的普通负载和纯发电机尚未入网。
+- `port.covered()` 表示碰撞体积与本网至少一个供电范围有正体积重叠，允许自身覆盖。重叠的多个供电范围只计算一次需求。仅处于传电范围的负载保留网号和原始申报，需求不计入全网合计。发电部分单独计入全网。
+- `port.powered()` 同时要求供电覆盖、有发电且功率充足。过载时所有受覆盖的负载继续申报需求，避免反复通断。
 
 - 纯功率变更按差额更新总数，无需重新检测碰撞。范围和功率同时变化时用 `update` 一次提交，避免中间状态触发误报。
 - 拆并网先更新所有受影响端口的快照，再依次通知快照有变化的端口。通知含前后快照，覆盖接入、断开、功率变化及过载恢复。回调内的写入立即生效，衍生通知按顺序排队；回调应避免自激式反复修改需求。
 - [负载灯](test/src/main/java/dev/anvilcraft/powertest/DeviceBlockEntity.java)在自己的方块实体刻累计工作时间；[移动电源与移动中继](test/src/main/java/dev/anvilcraft/powertest/PowerDrone.java)在实体刻移动，位置改变时上报端口。网络没有 `gridTick`、定期扫描或统一扣能。
 
-完整监听器接收每一次快照变化。只关心颜色与亮灭的设备可以用 `PowerNetworkListener.display(listener)`，只在网号、能否供电或发电是否为零发生变化时收到回调。读表仍然直接取最新的 `port.state()`。
+完整监听器接收每一次快照变化。只关心颜色与亮灭的设备可以用 `PowerNetworkListener.display(listener)`，在网号、过载状态、有无发电、分层标志、自身入网或受电覆盖状态变化时收到回调。即使移动配电站让两台相同功率的负载交换受电状态、全网快照值相等，两个端口也都会收到通知。读表仍然直接取最新的 `port.state()`。
 
 宿主若明确知道一组装卸或移动属于同一个操作，可在同一世界线程使用 [PowerBatch](power/src/main/java/dev/anvilcraft/power/PowerBatch.java)：
 
@@ -129,11 +142,12 @@ network.batch(batch -> {
 
 ### 5. 同网渲染与同步
 
-- [AnvilPowerTest](test/src/main/java/dev/anvilcraft/powertest/AnvilPowerTest.java) 用 AnvilLib Registrum 注册方块、物品、方块实体、三种移动实体、渲染器、测试函数和附件。[RangeSource](test/src/main/java/dev/anvilcraft/powertest/RangeSource.java) 通过 Registrum 同步附件发送 [GridView](test/src/main/java/dev/anvilcraft/powertest/GridView.java)，包含电网编号、缺电标记、设备亮灭与朝向，使用 AnvilLib Network 的 `BoolAndInt` 编码后两项。首次跟踪和重新进区块也会收到当前状态。实体位置复用游戏原生追踪与插值，不逐帧传输整网。
+- [AnvilPowerTest](test/src/main/java/dev/anvilcraft/powertest/AnvilPowerTest.java) 用 AnvilLib Registrum 注册方块、物品、方块实体、三种移动实体、渲染器、测试函数和附件。[RangeSource](test/src/main/java/dev/anvilcraft/powertest/RangeSource.java) 通过 Registrum 同步附件发送 [GridView](test/src/main/java/dev/anvilcraft/powertest/GridView.java)，包含电网编号、缺电标记、分层标志、输电塔局部供电开关、设备亮灭与朝向，使用 AnvilLib Network 的 `BoolAndInt` 编码后两项。首次跟踪和重新进区块也会收到当前状态。实体位置复用游戏原生追踪与插值，不逐帧传输整网。
 - 每个显示源通过 [GridAttachment](test/src/main/java/dev/anvilcraft/powertest/GridAttachment.java) 独占一个非持久化附件。替换其中的不可变快照后请求同步，不为纯网号和缺电颜色变化标记区块待存盘。方块实体首次创建附件依赖本版的延迟区块广播；移动实体首次直接发送完整值。传送或调整视距时，[客户端缓存钩子](test/src/main/java/dev/anvilcraft/powertest/mixin/ClientChunkCacheMixin.java) 会从范围源集合中移除已经不在缓存窗口内的方块实体，不依赖逐个卸载通知，不主动加载区块。
 - [GridMeter](test/src/main/java/dev/anvilcraft/powertest/GridMeter.java) 用 AnvilLib RPC 把服务端读数发给操作玩家。校验器只允许客户端接收显示调用；操作和结算仍由服务端执行。无发电、无负载的中继网可以连通，但不发光。
 - [PowerRangeRenderEvents](test/src/main/java/dev/anvilcraft/powertest/client/PowerRangeRenderEvents.java) 在提取阶段按服务端电网编号分组，灯是负载而非可视范围源。客户端不通过可见设备重新猜拓扑。[PowerRangeRenderer](power/src/main/java/dev/anvilcraft/power/client/PowerRangeRenderer.java) 对编号做哈希并映射至 HSV 色相。拆网和合网后以新编号为准，颜色不作为存档标识。
-- 底色、条纹和边线分层绘制，共用同一份裁剪后的外壳。底色不透明度约 13%，条纹中心约 35%。仅当全网发电小于用电时，条纹改为红色；底色、边框和交线始终使用电网色。缺电状态独立于设备亮灭，零发电、零负载的中继不会告警。供电变化不重建外壳，也不重置条纹相位。
+- 只要本网存在纯传电端口，服务端就设置 `splitRanges`。客户端将传电范围和供电范围各自合并，分别剔除内部面和框线，保留各自交线。传电层使用较淡的底色与边框，供电层有运动条纹。重合表面只绘制供电层，中继连线只剖分一次。若所有传电端口均具备供电能力，即使两种半径不同，也只绘制实际供电范围。
+- 供电底色不透明度约 13%，条纹中心约 35%。仅当全网发电小于用电时，条纹改为红色；底色、边框和交线始终使用电网色。缺电状态独立于设备亮灭，零发电、零负载的中继不会告警。仅过载状态改变时沿用外壳和条纹相位。
 - 默认由 [RangePipeline](power/src/main/java/dev/anvilcraft/power/client/RangePipeline.java) 使用引擎透明通道绘制解析球面和四元数旋转盒，同时支持改进透明度（OIT）。每帧用当前范围重新拟合同网层次包围盒树。相邻球的根平面收紧光栅化代理和查询边界。每个代理先收集局部候选，普通球直接读取球心与半径，盒子与重合球通过叶节点地址保留基轴和相同表面的取舍顺序。候选超出预算或像素覆盖范围过大时查询完整树，不截断候选。每个像素求射线的进入与离开交点，剔除同网内部面，在外壳上绘制交线、边框与球面经纬线。
 - 同网有至少 128 个可见范围时，[SurfaceCandidates](power/src/main/java/dev/anvilcraft/power/client/SurfaceCandidates.java) 用每个代理向外扩 1 格的边界跨帧缓存候选叶地址。只有所有新代理都在各自扩张盒内时才复用，且逐帧用当前边界和形状复核。镜头快速移动、成员数量改变、候选表溢出时按完整树查询。候选表只记相对下标和判定所需的边界，不保留世界、设备或上一帧的渲染缓冲。
 - 原来的 [MeshUnion](power/src/main/java/dev/anvilcraft/power/client/MeshUnion.java) 凸面片裁剪路径保留为兼容与对照。需要它时向**游戏 JVM** 传 `-Danvilpower.cpuRenderer=true`，不是给 Gradle 守护进程传参。大规模动态电网不建议使用此模式。
@@ -184,5 +198,5 @@ network.batch(batch -> {
 - `./gradlew.bat :power:javadoc`：从 `///` Markdown 文档生成库 API 参考，入口为 `power/build/docs/javadoc/index.html`。
 - `./gradlew.bat build`：编译两个模块、运行库单元测试并打包。测试覆盖相交边界、随机移动对照、拆并网、回调重入、并集外壳与局部缓存、远坐标条纹、分层着色、乱序网格的对角线和连线端点移动。
 - `./gradlew.bat :test:runClientTest --debug-jvm`：在 `test/build/client-test/run` 重放本地 `New World` 的副本；需要对应的压力存档和 [JDB 连接](docs/perf/remote-range/README.md)。独立测试代码不进发布包。
-- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证旋转与开关、中继与过载、朝向恢复、显示快照隔离、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
+- `./gradlew.bat :test:runGameTestServer`：在独立测试世界验证独立配电、局部供电切换、未覆盖负载、旋转与开关、中继与过载、朝向恢复、显示快照隔离、移动电源进出范围，以及两类移动中继的零发电、桥接、连线、拆网和同刻恢复跟踪。
 - `./gradlew.bat :test:runData :test:prepareClientRun`：加载数据环境、准备客户端资源与启动参数。实际显示效果需用 `:test:runClient` 进入世界观察。

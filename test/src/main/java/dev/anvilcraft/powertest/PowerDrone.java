@@ -1,8 +1,10 @@
 package dev.anvilcraft.powertest;
 
+import dev.anvilcraft.power.OrientedBox;
 import dev.anvilcraft.power.Power;
 import dev.anvilcraft.power.PowerNetworkListener;
 import dev.anvilcraft.power.PowerPort;
+import dev.anvilcraft.power.PowerRanges;
 import dev.anvilcraft.power.Sphere;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +18,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.BiConsumer;
@@ -75,7 +78,10 @@ public final class PowerDrone extends Entity implements RangeSource {
 
     void attach() {
         if (this.level() instanceof ServerLevel server && this.port == null) {
-            Sphere range = new Sphere(this.makeBoundingBox().getCenter(), radius);
+            var bounds = this.makeBoundingBox();
+            var size = new Vec3(bounds.getXsize(), bounds.getYsize(), bounds.getZsize());
+            var body = new OrientedBox(bounds.getCenter(), size.scale(0.5), new Quaterniond());
+            Sphere range = new Sphere(body.center(), radius);
             Power power = this.isRelay() ? Power.IDLE : new Power(8, 0);
             var listener = PowerNetworkListener.display((source, before, after) -> {
                 if (after.size() > 0) {
@@ -83,7 +89,7 @@ public final class PowerDrone extends Entity implements RangeSource {
                 }
             });
             AnvilPowerTest.wiring.accept(1, () -> this.port = server.getData(AnvilPowerTest.NETWORK)
-                .connect(range, power, listener));
+                .connect(new PowerRanges(body, range, range), power, listener));
         } else if (this.level().isClientSide()) {
             this.level().getData(AnvilPowerTest.SOURCES).add(this);
         }
@@ -158,7 +164,7 @@ public final class PowerDrone extends Entity implements RangeSource {
                 this.discard();
             } else {
                 this.paused = !this.paused;
-                GridMeter.send(player, this.port.state());
+                GridMeter.send(player, this.port);
             }
         }
         return InteractionResult.SUCCESS;

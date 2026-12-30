@@ -46,8 +46,10 @@ public final class DeviceBlock extends Block implements EntityBlock {
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof DeviceBlockEntity device) {
             if (state.is(AnvilPowerTest.GENERATOR)) {
                 device.adjustGenerator(player.isShiftKeyDown());
+            } else if (state.is(AnvilPowerTest.TRANSMITTER) && player.isShiftKeyDown()) {
+                device.toggleSupply();
             }
-            GridMeter.send(player, device.grid());
+            device.readMeter(player);
         }
         return InteractionResult.SUCCESS;
     }

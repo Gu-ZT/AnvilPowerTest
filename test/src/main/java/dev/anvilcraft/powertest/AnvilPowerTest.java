@@ -35,10 +35,14 @@ public final class AnvilPowerTest {
     public static final BlockEntry<DeviceBlock> RELAY = device("relay");
     /// 连线中继器方块注册项。
     public static final BlockEntry<DeviceBlock> LINK_RELAY = device("link_relay");
+    /// 可切换局部供电的输电塔方块注册项。
+    public static final BlockEntry<DeviceBlock> TRANSMITTER = device("transmitter");
+    /// 仅提供供电范围的配电站方块注册项。
+    public static final BlockEntry<DeviceBlock> DISTRIBUTOR = device("distributor");
     /// 负载灯方块注册项。
     public static final BlockEntry<DeviceBlock> LAMP = device("lamp");
     static final BlockEntityEntry<DeviceBlockEntity> DEVICE = REGISTRUM.blockEntity("device", DeviceBlockEntity::new)
-        .validBlocks(GENERATOR, RELAY, LINK_RELAY, LAMP).register();
+        .validBlocks(GENERATOR, RELAY, LINK_RELAY, TRANSMITTER, DISTRIBUTOR, LAMP).register();
     static final EntityEntry<PowerDrone> DRONE = drone("drone");
     static final EntityEntry<PowerDrone> RELAY_DRONE = drone("relay_drone");
     static final EntityEntry<PowerDrone> LINK_RELAY_DRONE = drone("link_relay_drone");

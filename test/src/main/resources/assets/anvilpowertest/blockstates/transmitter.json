@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "lit=false": { "model": "anvilpowertest:block/transmitter" },
+    "lit=true": { "model": "anvilpowertest:block/transmitter_on" }
+  }
+}
