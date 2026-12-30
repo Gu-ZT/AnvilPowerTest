@@ -45,6 +45,10 @@ final class SurfaceWriter {
         this.limit = this.root + 4 * batch.ranges().size() - 2;
         int first = this.body;
         this.node(batch, 0, batch.ranges().size());
+        // 同网供电树紧邻传电树之前。根节点的高界第四分量保存其起点，零表示没有供电外壳。
+        if (batch.transmission() && batch.supplyCount() > 0) {
+            this.put(this.root + 1, 3, this.root - (4 * batch.supplyCount() - 2));
+        }
         if (candidates != null && !candidates.prepare(this.buffer, 4 + STRIDE * first, this.body - first, this.root, this.limit)) {
             candidates = null;
         }
@@ -188,7 +192,7 @@ final class SurfaceWriter {
         }
         int color = batch.rgb() + 1;
         this.put(start + 1, 3, batch.deficit() ? -color : color);
-        this.put(start + 5, 3, this.root);
+        this.put(start + 5, 3, batch.transmission() ? -this.root : this.root);
         this.put(start + 6, 3, this.limit);
         this.put(node, 3, -start);
         this.put(node + 1, 3, 0);

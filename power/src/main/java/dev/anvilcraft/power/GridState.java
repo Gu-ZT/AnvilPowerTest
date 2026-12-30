@@ -2,13 +2,24 @@ package dev.anvilcraft.power;
 
 /// 一次结算后的不可变电网快照。各端口的发电和用电分开求和，不包含累计能量。
 ///
-/// @param id 当前成员中最小的端口编号，仅在所属 [PowerNetwork] 中有效
+/// @param id 最小的传电端口编号，独立设备使用自身编号，仅在所属 [PowerNetwork] 中有效
 /// @param size 接入端口数量，包括不消耗功率的中继
 /// @param generation 全网瞬时发电功率
-/// @param demand 全网瞬时用电需求
-public record GridState(long id, int size, long generation, long demand) {
+/// @param demand 受本网供电范围覆盖的瞬时需求之和
+/// @param splitRanges 是否存在只能传电、不能供电的传电端口
+public record GridState(long id, int size, long generation, long demand, boolean splitRanges) {
     /// 尚未接入或已经断开的端口使用的空快照，编号为 `0`。
     public static final GridState DISCONNECTED = new GridState(0, 0, 0, 0);
+
+    /// 创建所有传电端口均可供电的电网快照。
+    ///
+    /// @param id 电网编号
+    /// @param size 成员数
+    /// @param generation 总发电功率
+    /// @param demand 有效用电需求
+    public GridState(long id, int size, long generation, long demand) {
+        this(id, size, generation, demand, false);
+    }
 
     /// 计算全网的功率余量。
     ///

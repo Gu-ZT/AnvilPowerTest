@@ -43,6 +43,11 @@ float hit(vec3 dir, vec4 shape, vec3 halfSize) {
     return front == 0 ? farT : nearT;
 }
 
+float boxEdge(vec3 delta) {
+    vec3 edge = abs(delta);
+    return min(max(edge.x, edge.y), max(min(edge.x, edge.y), edge.z));
+}
+
 // World-space width of the exposed parallels, meridians and actual box edges.
 float gridDistance(vec3 v, vec4 shape, vec3 halfSize) {
     if (shape.w > 0.0) {
@@ -50,13 +55,13 @@ float gridDistance(vec3 v, vec4 shape, vec3 halfSize) {
         float meridian = min(min(abs(v.x), abs(v.z)), abs(abs(v.x) - abs(v.z)) * 0.70710678);
         return min(parallel, meridian);
     }
-    vec3 edge = abs(abs(transpose(axes(body)) * v) - halfSize);
-    return min(max(edge.x, edge.y), max(min(edge.x, edge.y), edge.z));
+    return boxEdge(abs(transpose(axes(body)) * v) - halfSize);
 }
 
 // Walk either a compact list of leaf addresses or the full stackless per-grid BVH.
-float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indirect, vec3 camera) {
+float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indirect, vec3 camera, bool sharedFace, inout float line) {
     float rim = 1e10;
+    float side = 0.0;
     while (cursor < end) {
         int node = indirect ? int(texelFetch(Ranges, cursor).x) : cursor;
         vec4 low = texelFetch(Ranges, node);
@@ -75,6 +80,7 @@ float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indire
         vec3 v = p - (s.xyz - camera);
         float dist;
         vec3 n;
+        vec3 delta;
         if (s.w > 0.0) {
             float len = length(v);
             dist = len - s.w;
@@ -82,13 +88,26 @@ float exposed(vec3 p, vec3 normal, float pixel, int cursor, int end, bool indire
         } else {
             mat3 basis = axes(other);
             vec3 local = transpose(basis) * v;
-            vec3 delta = abs(local) - texelFetch(Ranges, other + 1).xyz;
+            delta = abs(local) - texelFetch(Ranges, other + 1).xyz;
             dist = largest(delta);
             n = basis * (step(vec3(dist), delta) * sign(local));
         }
         if (dist < -0.00005) return -1.0;
         float cosine = dot(n, normal);
-        if (abs(dist) <= 0.00005 && (cosine < -0.99999 || (cosine > 0.99999 && other < body))) return -1.0;
+        if (sharedFace) {
+            if (abs(dist) <= 0.00005 && abs(cosine) > 0.99999) {
+                // 两个供电盒的反向贴面藏在并集内部，应保留此处的传电边界。
+                if (side * cosine < 0.0) return -1.0;
+                side = sign(cosine);
+                rim = 0.0;
+            }
+            continue;
+        }
+        if (abs(dist) <= 0.00005) {
+            if (cosine < -0.99999 || (cosine > 0.99999 && other < body)) return -1.0;
+            // 同向共面区域只有同时接近两张盒面的边沿才是外棱，不能画出盒子之间的平接缝。
+            if (cosine > 0.99999 && s.w < 0.0) line = max(line, boxEdge(delta));
+        }
         if (abs(cosine) < 0.99999) rim = min(rim, abs(dist) * inversesqrt(max(1e-6, 1.0 - cosine * cosine)));
     }
     return rim;
@@ -142,28 +161,37 @@ void main() {
     }
     float pixel = max(0.0001, 2.0 * clip.w / (ScreenSize.y * abs(ProjMat[1][1])));
     int first = int(texelFetch(Ranges, body + 2).w);
+    bool transmission = low.w < 0.0;
+    int root = int(abs(low.w));
+    float line = gridDistance(v, shape, meta.xyz);
     float rim;
     if (first > 0 && pixel < 1.0) {
         int split = int(texelFetch(Ranges, body + 3).w);
         int end = int(texelFetch(Ranges, body + 4).w);
         rim = sphereRim(p, normal, first, split, camera);
-        if (split < end && rim >= 0.0) rim = min(rim, exposed(p, normal, pixel * 1.35, split, end, true, camera));
+        if (split < end && rim >= 0.0) rim = min(rim, exposed(p, normal, pixel * 1.35, split, end, true, camera, false, line));
     } else {
-        rim = exposed(p, normal, pixel * 1.35, int(low.w), int(high.w), false, camera);
+        rim = exposed(p, normal, pixel * 1.35, root, int(high.w), false, camera, false, line);
     }
     if (rim < 0.0) discard;
+    if (transmission) {
+        // 两棵树只在共面处比较。供电边界即使位于传电区内部也必须保留。
+        int supplyRoot = int(texelFetch(Ranges, root + 1).w);
+        if (supplyRoot > 0 && exposed(p, normal, 0.0002, supplyRoot, root, false, camera, true, line) == 0.0) discard;
+    }
+    float fill = transmission ? 0.0471 : 0.1255;
     #ifdef OIT_DEPTH_BOUNDS
-    // All visible fragments are translucent (0.1255 .. 0.8157). This stage only classifies opacity.
-    executeAlphaOnlyPhase(depth, 0.1255);
+    executeAlphaOnlyPhase(depth, fill);
     #else
-    float line = min(gridDistance(v, shape, meta.xyz), rim);
+    line = min(line, rim);
     float wire = 1.0 - smoothstep(0.4 * pixel, 1.35 * pixel, line);
     float phase = texelFetch(Ranges, 3).w;
     float u = 0.65 * (p.x + p.y + p.z) + phase;
     float smoothWidth = min(0.25, pixel * 0.45);
     float stripe = 1.0 - smoothstep(0.15 - smoothWidth, 0.15 + smoothWidth, abs(fract(u) - 0.5));
-    float alpha = 0.1255 + (1.0 - 0.1255) * stripe * 0.3451;
-    float opacity = mix(alpha, 0.8157, wire);
+    if (transmission) stripe = 0.0;
+    float alpha = fill + (1.0 - fill) * stripe * 0.3451;
+    float opacity = mix(alpha, transmission ? 0.4471 : 0.8157, wire);
     #ifdef OIT_ALPHA_ONLY
     executeAlphaOnlyPhase(depth, opacity);
     #else

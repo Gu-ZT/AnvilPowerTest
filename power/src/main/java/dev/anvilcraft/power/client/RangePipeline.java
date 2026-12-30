@@ -155,6 +155,7 @@ public final class RangePipeline implements AutoCloseable {
             SurfaceBatch previous = this.geometry.get(i);
             SurfaceBatch current = surfaces.get(i);
             if (previous.rgb() != current.rgb() || previous.deficit() != current.deficit()
+                || previous.transmission() != current.transmission() || previous.supplyCount() != current.supplyCount()
                 || !previous.ranges().equals(current.ranges())) {
                 return false;
             }

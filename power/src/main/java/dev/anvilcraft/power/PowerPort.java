@@ -1,6 +1,7 @@
 package dev.anvilcraft.power;
 
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
@@ -21,13 +22,17 @@ public final class PowerPort implements AutoCloseable {
     private boolean adjacent;
     private boolean touching;
     private PowerGrid grid = PowerGrid.DETACHED;
-    private PowerRange range;
+    private PowerRanges ranges;
+    private boolean covered;
+    @Nullable GridState previous;
+    boolean previousCoverage;
+    boolean previousConnection;
     private Power power;
 
-    PowerPort(PowerNetwork network, long id, PowerRange range, Power power, PowerNetworkListener listener) {
+    PowerPort(PowerNetwork network, long id, PowerRanges ranges, Power power, PowerNetworkListener listener) {
         this.network = network;
         this.id = id;
-        this.range = Objects.requireNonNull(range);
+        this.ranges = Objects.requireNonNull(ranges);
         this.power = Objects.requireNonNull(power);
         this.listener = Objects.requireNonNull(listener);
     }
@@ -41,16 +46,46 @@ public final class PowerPort implements AutoCloseable {
 
     /// 获取端口的位置。
     ///
-    /// @return 当前范围中心的世界坐标
+    /// @return 碰撞体积中心的世界坐标
     public Vec3 position() {
-        return this.range.center();
+        return this.ranges.body().center();
     }
 
-    /// 获取参与连通判定的范围。
+    /// 获取传电范围。无法传电的设备返回自己的碰撞体积。
     ///
     /// @return 元件最近一次提交的不可变接入范围
     public PowerRange range() {
-        return this.range;
+        PowerRange transmission = this.ranges.transmission();
+        return transmission == null ? this.ranges.body() : transmission;
+    }
+
+    /// 查询设备的独立范围配置。
+    ///
+    /// @return 最近一次提交的碰撞、传电、供电体积
+    public PowerRanges ranges() {
+        return this.ranges;
+    }
+
+    /// 判断端口是否参与传电、建立独立供电区域或已挂接到这些设备。
+    ///
+    /// @return 孤立的普通负载、孤立的纯发电机和已关闭的端口返回 false
+    public boolean connected() {
+        return this.grid != PowerGrid.DETACHED && (this.ranges.transmission() != null || this.ranges.supply() != null
+            || this.grid.state.id() != this.id);
+    }
+
+    /// 查询本设备的碰撞体积是否与所属电网的供电范围存在体积重叠。
+    ///
+    /// @return 过载时仍然保留的供电覆盖状态
+    public boolean covered() {
+        return this.covered;
+    }
+
+    /// 判断用电逻辑当前能否工作。
+    ///
+    /// @return 本端口受覆盖且全网有发电、功率充足时为 true
+    public boolean powered() {
+        return this.covered && this.state().generation() > 0 && this.state().working();
     }
 
     /// 获取本端口的功率申报。
@@ -77,11 +112,7 @@ public final class PowerPort implements AutoCloseable {
             this.network.active.moveTo(this, position);
             return;
         }
-        PowerRange next = this.range;
-        if (!position.equals(this.position())) {
-            next = this.range.at(position);
-        }
-        this.update(next, this.power);
+        this.update(this.ranges.at(position), this.power);
     }
 
     /// 只调整本端口的功率，不重新检测范围相交。
@@ -93,32 +124,30 @@ public final class PowerPort implements AutoCloseable {
             this.network.active.setPower(this, power);
             return;
         }
-        this.update(this.range, power);
+        this.update(this.ranges, power);
     }
 
-    /// 一次提交范围和功率，只发布最终结算结果，避免中间状态触发短暂的过载通知。
+    /// 将端口配置为碰撞、传电和供电共用同一个体积，同时提交功率。
     ///
-    /// @param range 新的接入范围，可同时改变中心、形状和朝向
-    /// @param power 与新范围一起生效的功率
-    /// @throws IllegalStateException 端口已关闭
+    /// @param range 共用范围
+    /// @param power 新的功率申报
     public void update(PowerRange range, Power power) {
+        this.update(PowerRanges.shared(range), power);
+    }
+
+    /// 同时提交三个范围和功率，能力、连通性与受电状态只发布最终结果。
+    ///
+    /// @param ranges 新的范围配置
+    /// @param power 新的功率申报
+    /// @throws IllegalStateException 端口已关闭
+    public void update(PowerRanges ranges, Power power) {
         if (this.network.active != null) {
-            this.network.active.update(this, range, power);
-            return;
-        }
-        if (this.grid == PowerGrid.DETACHED) {
+            this.network.active.update(this, ranges, power);
+        } else if (this.grid == PowerGrid.DETACHED) {
             throw new IllegalStateException("端口已关闭");
+        } else {
+            this.network.update(this, Objects.requireNonNull(ranges), Objects.requireNonNull(power));
         }
-        Objects.requireNonNull(range);
-        Objects.requireNonNull(power);
-        if (this.range.getClass() != range.getClass()) {
-            this.network.types.replace(this.range, range);
-        }
-        PowerRange previousRange = this.range;
-        Power previousPower = this.power;
-        this.range = range;
-        this.power = power;
-        this.network.onPortUpdated(this, previousRange, previousPower);
     }
 
     /// 断开端口并结算受影响的电网。重复关闭没有副作用；重新接入需创建新端口。
@@ -131,9 +160,9 @@ public final class PowerPort implements AutoCloseable {
         }
     }
 
-    void apply(PendingPort pending) {
-        this.range = pending.range;
-        this.power = pending.power;
+    void apply(PowerRanges ranges, Power power) {
+        this.ranges = ranges;
+        this.power = power;
     }
 
     boolean ownedBy(PowerNetwork owner) {
@@ -152,7 +181,7 @@ public final class PowerPort implements AutoCloseable {
     EdgeChange applyChanges(List<PowerPort> changes) {
         EdgeChange change = EdgeChange.LOCAL;
         for (PowerPort other : changes) {
-            if (this.range.intersects(other.range)) {
+            if (this.range().intersects(other.range())) {
                 AdjacentPorts.link(this, other);
                 if (other.grid != this.grid) {
                     change = EdgeChange.MERGE;
@@ -162,7 +191,7 @@ public final class PowerPort implements AutoCloseable {
             }
         }
         for (PowerPort other : changes) {
-            if (!this.range.intersects(other.range) && !this.hasCommonNeighbor(other)) {
+            if (!this.range().intersects(other.range()) && !this.hasCommonNeighbor(other)) {
                 return EdgeChange.REBUILD;
             }
         }
@@ -172,7 +201,7 @@ public final class PowerPort implements AutoCloseable {
     // 其余端口之间的边没有变化，因此只需检查一条中转边。未找到证据时仍走分量搜索。
     private boolean hasCommonNeighbor(PowerPort other) {
         for (PowerPort neighbor : this.neighbors) {
-            if (neighbor.range.intersects(other.range)) {
+            if (neighbor.range().intersects(other.range())) {
                 return true;
             }
         }
@@ -295,17 +324,17 @@ public final class PowerPort implements AutoCloseable {
         return false;
     }
 
-    void assign(PowerGrid grid, Queue<Runnable> notifications) {
-        GridState before = this.state();
+    void assign(PowerGrid grid) {
         this.grid = grid;
-        GridState after = grid.state;
-        if (!before.equals(after)) {
-            this.notifyChange(before, after, notifications);
-        }
     }
 
-    void notifyChange(GridState before, GridState after, Queue<Runnable> notifications) {
-        if (!this.displayOnly() || PowerGrid.displayChanged(before, after)) {
+    void setCovered(boolean covered) {
+        this.covered = covered;
+    }
+
+    void notifyChange(GridState before, boolean changedStatus, Queue<Runnable> notifications) {
+        GridState after = this.state();
+        if (changedStatus || (!before.equals(after) && (!this.displayOnly() || PowerGrid.displayChanged(before, after)))) {
             notifications.add(() -> this.listener.onGridChanged(this, before, after));
         }
     }

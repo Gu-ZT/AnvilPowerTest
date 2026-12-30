@@ -13,12 +13,12 @@ final class RangeTypes {
         return range == null || range instanceof Sphere || range instanceof OrientedBox;
     }
 
-    void replace(@Nullable PowerRange before, @Nullable PowerRange after) {
+    private static boolean builtin(@Nullable PowerRanges ranges) {
+        return ranges == null || (builtin(ranges.body()) && builtin(ranges.transmission()) && builtin(ranges.supply()));
+    }
+
+    void replace(@Nullable PowerRanges before, @Nullable PowerRanges after) {
         if (builtin(before) && builtin(after)) {
-            return;
-        }
-        if (after == null || builtin(after) || this.counts.containsKey(after.getClass())) {
-            change(this.counts, before, after);
             return;
         }
         var next = new HashMap<>(this.counts);
@@ -31,12 +31,9 @@ final class RangeTypes {
         for (var entry : batch.changes.entrySet()) {
             PowerPort port = entry.getKey();
             PendingPort pending = entry.getValue();
-            PowerRange before = port.grid() == PowerGrid.DETACHED ? null : port.range();
-            PowerRange after = pending.closing ? null : pending.range;
-            if (before != null && after != null && before.getClass() == after.getClass()) {
-                continue;
-            }
-            if (builtin(before) && builtin(after)) {
+            PowerRanges before = port.grid() == PowerGrid.DETACHED ? null : port.ranges();
+            PowerRanges after = pending.closing ? null : pending.ranges;
+            if (before == after || (builtin(before) && builtin(after))) {
                 continue;
             }
             if (next == null) {
@@ -49,12 +46,22 @@ final class RangeTypes {
         }
     }
 
-    private static void change(Map<Class<?>, Integer> next, @Nullable PowerRange before, @Nullable PowerRange after) {
-        if (before != null && !builtin(before)) {
-            next.compute(before.getClass(), (type, count) -> count == 1 ? null : count - 1);
+    private static void change(Map<Class<?>, Integer> next, @Nullable PowerRanges before, @Nullable PowerRanges after) {
+        if (before != null) {
+            count(next, before.body(), -1);
+            count(next, before.transmission(), -1);
+            count(next, before.supply(), -1);
         }
-        if (after != null && !builtin(after)) {
-            next.merge(after.getClass(), 1, Integer::sum);
+        if (after != null) {
+            count(next, after.body(), 1);
+            count(next, after.transmission(), 1);
+            count(next, after.supply(), 1);
+        }
+    }
+
+    private static void count(Map<Class<?>, Integer> next, @Nullable PowerRange range, int change) {
+        if (range != null && !builtin(range)) {
+            next.merge(range.getClass(), change, (a, b) -> a + b == 0 ? null : a + b);
         }
     }
 

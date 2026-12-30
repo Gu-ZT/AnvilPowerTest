@@ -9,6 +9,7 @@ import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -70,15 +71,37 @@ public final class PowerRangeRenderer {
         long gameTime,
         float partialTick
     ) {
-        this.prune(groups);
+        return this.extract(groups, Map.of(), relays, deficits, gameTime, partialTick);
+    }
+
+    /// 分别裁剪供电与传电并集。服务端判定为单层的电网只需提供供电范围。
+    ///
+    /// @param supplies 带运动条纹的供电范围
+    /// @param transmissions 需要独立显示的传电范围，包含兼具供电能力的传电端口
+    /// @param relays 各网的连线中继传电范围
+    /// @param deficits 缺电电网编号
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 插值进度
+    /// @return 带独立外壳和共用连线的网格帧
+    public PowerRangeFrame extract(
+        Map<Long, List<PowerRange>> supplies, Map<Long, List<PowerRange>> transmissions,
+        Map<Long, List<PowerRange>> relays, Set<Long> deficits, long gameTime, float partialTick
+    ) {
         List<GridRenderState> grids = new ArrayList<>();
-        groups.forEach((id, ranges) -> {
-            if (id != 0 && (!ranges.isEmpty() || relays.containsKey(id))) {
-                GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
-                grid.tracked.reset();
-                grids.add(grid.extract(ranges, relays.getOrDefault(id, List.of()), deficits.contains(id)));
+        for (long id : this.active(supplies, transmissions)) {
+            List<PowerRange> ranges = supplies.getOrDefault(id, List.of());
+            List<PowerRange> wires = transmissions.getOrDefault(id, List.of());
+            if (id == 0 || (ranges.isEmpty() && wires.isEmpty() && !relays.containsKey(id))) {
+                continue;
             }
-        });
+            GridRenderCache grid = this.cache.computeIfAbsent(id, GridRenderCache::new);
+            grid.tracked.reset();
+            GridRenderState supply = grid.extract(ranges, relays.getOrDefault(id, List.of()), deficits.contains(id));
+            grids.add(supply);
+            if (!wires.isEmpty() && !wires.equals(ranges)) {
+                grids.add(grid.transmission(wires, supply.mesh()));
+            }
+        }
         return new PowerRangeFrame(grids, phase(gameTime, partialTick));
     }
 
@@ -93,12 +116,26 @@ public final class PowerRangeRenderer {
     public PowerRangeFrame extractAnalytic(
         Map<Long, List<PowerRange>> groups, Map<Long, List<RelayPoint>> relays, Set<Long> deficits, long gameTime, float partialTick
     ) {
-        this.prune(groups);
+        return this.extractAnalytic(groups, Map.of(), relays, deficits, gameTime, partialTick);
+    }
+
+    /// 按网提取两套独立的解析外壳。每个电网只调度一次连线剖分，任一层含扩展形状时两层统一裁剪网格。
+    ///
+    /// @param supplies 可见供电范围
+    /// @param transmissions 仅分层电网提交的可见传电范围
+    /// @param relays 全部已跟踪的连线端点，使用传电范围
+    /// @param deficits 缺电电网编号
+    /// @param gameTime 世界游戏刻
+    /// @param partialTick 插值进度
+    /// @return 共享条纹相位的外壳和连线快照
+    public PowerRangeFrame extractAnalytic(
+        Map<Long, List<PowerRange>> supplies, Map<Long, List<PowerRange>> transmissions,
+        Map<Long, List<RelayPoint>> relays, Set<Long> deficits, long gameTime, float partialTick
+    ) {
         List<SurfaceBatch> surfaces = new ArrayList<>();
         List<GridRenderState> grids = new ArrayList<>();
         long age = 0;
-        for (var entry : groups.entrySet()) {
-            long id = entry.getKey();
+        for (long id : this.active(supplies, transmissions)) {
             if (id == 0) {
                 continue;
             }
@@ -110,14 +147,23 @@ public final class PowerRangeRenderer {
             } else {
                 grid.tracked.reset();
             }
-            List<PowerRange> ranges = entry.getValue();
-            if (!analytic(ranges)) {
+            List<PowerRange> ranges = supplies.getOrDefault(id, List.of());
+            List<PowerRange> wires = transmissions.getOrDefault(id, List.of());
+            boolean separate = !wires.isEmpty() && !wires.equals(ranges);
+            if (!analytic(ranges) || !analytic(wires)) {
                 // 不拆开同一并集，否则球盒与扩展面片相交的内部仍会被绘制。
                 List<LineSegment> lines = points == null ? List.of() : grid.tracked.project(points);
-                grids.add(grid.mesh(ranges, lines, deficits.contains(id)));
+                GridRenderState supply = grid.mesh(ranges, lines, deficits.contains(id));
+                grids.add(supply);
+                if (separate) {
+                    grids.add(grid.transmission(wires, supply.mesh()));
+                }
             } else {
                 if (!ranges.isEmpty()) {
                     surfaces.add(grid.surfaces(ranges, deficits.contains(id)));
+                }
+                if (separate) {
+                    surfaces.add(grid.transmission(wires, ranges.size()));
                 }
                 if (points != null) {
                     grids.add(grid.lines(points));
@@ -143,9 +189,19 @@ public final class PowerRangeRenderer {
         return (gameTime % STRIPE_PERIOD + partialTick) / (double) STRIPE_PERIOD;
     }
 
-    private void prune(Map<Long, List<PowerRange>> groups) {
+    private Set<Long> active(Map<Long, List<PowerRange>> supplies, Map<Long, List<PowerRange>> transmissions) {
+        Set<Long> ids = supplies.keySet();
+        if (!transmissions.isEmpty()) {
+            ids = new LinkedHashSet<>(ids);
+            ids.addAll(transmissions.keySet());
+        }
+        this.prune(ids);
+        return ids;
+    }
+
+    private void prune(Set<Long> groups) {
         this.cache.entrySet().removeIf(entry -> {
-            if (groups.containsKey(entry.getKey())) {
+            if (groups.contains(entry.getKey())) {
                 return false;
             }
             entry.getValue().tracked.reset();
@@ -155,6 +211,6 @@ public final class PowerRangeRenderer {
 
     /// 卸载世界或停用显示时释放缓存并撤回尚未执行的异步剖分，已提取的帧仍可绘制。
     public void clear() {
-        this.prune(Map.of());
+        this.prune(Set.of());
     }
 }

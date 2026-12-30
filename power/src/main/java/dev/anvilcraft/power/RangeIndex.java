@@ -19,7 +19,7 @@ final class RangeIndex {
     private final Map<Double, RangeLayer> layers = new LinkedHashMap<>();
     private final List<PowerPort> hits = new ArrayList<>();
 
-    private static double side(PowerRange range) {
+    static double side(PowerRange range) {
         double size;
         if (range instanceof Sphere sphere) {
             size = 2 * sphere.radius();
@@ -41,13 +41,13 @@ final class RangeIndex {
 
     void add(PowerPort port) {
         double side = side(port.range());
-        this.layers.computeIfAbsent(side, RangeLayer::new).add(RangeCell.of(port.position(), side), port);
+        this.layers.computeIfAbsent(side, RangeLayer::new).add(RangeCell.of(port.range().center(), side), port);
     }
 
     void move(PowerPort port, PowerRange previous) {
         double side = side(previous);
         RangeCell cell = RangeCell.of(previous.center(), side);
-        if (side == side(port.range()) && cell.equals(RangeCell.of(port.position(), side))) {
+        if (side == side(port.range()) && cell.equals(RangeCell.of(port.range().center(), side))) {
             this.layers.get(side).update(cell, port);
         } else {
             this.remove(previous, port);
@@ -167,6 +167,19 @@ final class RangeIndex {
         EdgeChange change = port.replaceNeighbors(this.hits);
         this.hits.clear();
         return change;
+    }
+
+    // 只选一个传电端点，非传电设备不能把相互独立的电网连起来。
+    @Nullable PowerPort anchor(PowerRange body) {
+        this.collect(body.bounds(), null, null);
+        PowerPort selected = null;
+        for (PowerPort port : this.hits) {
+            if ((selected == null || port.id() < selected.id()) && port.range().intersects(body)) {
+                selected = port;
+            }
+        }
+        this.hits.clear();
+        return selected;
     }
 
     Set<GridState> at(Vec3 point) {

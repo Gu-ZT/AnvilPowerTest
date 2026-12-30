@@ -94,8 +94,10 @@ public final class PowerRangeFrame {
         if (this.hasFaces()) {
             collector.submitCustomGeometry(poses, RenderTypes.debugQuads(),
                 (pose, buffer) -> this.drawFill(pose, buffer, camera));
-            collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
-                (pose, buffer) -> this.drawStripes(pose, buffer, camera));
+            if (this.grids.stream().anyMatch(grid -> !grid.transmission() && !grid.mesh().faces().isEmpty())) {
+                collector.submitCustomGeometry(poses, RenderTypes.entityTranslucentEmissive(STRIPE),
+                    (pose, buffer) -> this.drawStripes(pose, buffer, camera));
+            }
         }
         if (this.hasLines()) {
             collector.submitCustomGeometry(poses, RenderTypes.linesTranslucentNoDepthWrite(),
@@ -123,7 +125,7 @@ public final class PowerRangeFrame {
 
     void drawFill(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
         for (GridRenderState grid : this.grids) {
-            int color = ARGB.color(FILL_ALPHA, grid.rgb());
+            int color = ARGB.color(grid.transmission() ? 12 : FILL_ALPHA, grid.rgb());
             emitQuads(grid.mesh(), point -> vertex(buffer, pose, point, camera, color));
         }
     }
@@ -132,6 +134,9 @@ public final class PowerRangeFrame {
         // 只减去相机附近的整数个周期，远离原点仍有浮点精度，移动相机不会拖动条纹。
         double offset = Math.floor(project(camera)) + this.phase;
         for (GridRenderState grid : this.grids) {
+            if (grid.transmission()) {
+                continue;
+            }
             int color = ARGB.color(STRIPE_ALPHA, grid.stripeRgb());
             emitQuads(grid.mesh(), point -> vertex(buffer, pose, point, camera, color)
                 .setUv((float) (project(point) - offset), 0.5f)
@@ -143,7 +148,7 @@ public final class PowerRangeFrame {
 
     void drawLines(PoseStack.Pose pose, VertexConsumer buffer, Vec3 camera) {
         for (GridRenderState grid : this.grids) {
-            int border = ARGB.color(BORDER_ALPHA, grid.rgb());
+            int border = ARGB.color(grid.transmission() ? 114 : BORDER_ALPHA, grid.rgb());
             for (var edge : grid.mesh().edges()) {
                 drawEdge(pose, buffer, camera, edge.start(), edge.end(), border, 1.8f);
             }

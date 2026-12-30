@@ -7,10 +7,9 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 
-import static dev.anvilcraft.power.client.ClippingPlane.EPSILON;
-
 /// 从单个凸体的面与边框中裁去邻居遮挡的部分，并沿真实切口补画交线。
 final class MeshClipper {
+    private static final double EPSILON = ClippingPlane.EPSILON;
     private final List<RangeSolid> neighbors;
     private final List<LineSegment> edges = new ArrayList<>();
 
@@ -107,7 +106,7 @@ final class MeshClipper {
             && start.distanceToSqr(end) > EPSILON * EPSILON;
     }
 
-    private static List<Vec3> clipPolygon(List<Vec3> polygon, ClippingPlane plane, boolean keepInside) {
+    static List<Vec3> clipPolygon(List<Vec3> polygon, ClippingPlane plane, boolean keepInside) {
         if (polygon.isEmpty()) {
             return polygon;
         }

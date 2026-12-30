@@ -10,9 +10,9 @@ import java.util.BitSet;
 import java.util.List;
 
 /// 帧内只读的几何和颜色。掩码只在首次剔除时分配，不复制端点或修改原始投影。
-record GridRenderState(RangeMesh mesh, List<LineSegment> links, int rgb, int stripeRgb, @Nullable BitSet hidden) {
+record GridRenderState(RangeMesh mesh, List<LineSegment> links, int rgb, int stripeRgb, boolean transmission, @Nullable BitSet hidden) {
     GridRenderState(RangeMesh mesh, List<LineSegment> links, int rgb, int stripeRgb) {
-        this(mesh, links, rgb, stripeRgb, null);
+        this(mesh, links, rgb, stripeRgb, false, null);
     }
 
     int linkCount() {
@@ -47,6 +47,6 @@ record GridRenderState(RangeMesh mesh, List<LineSegment> links, int rgb, int str
         if (rejected == null) {
             return this;
         }
-        return new GridRenderState(this.mesh, this.links, this.rgb, this.stripeRgb, rejected);
+        return new GridRenderState(this.mesh, this.links, this.rgb, this.stripeRgb, this.transmission, rejected);
     }
 }

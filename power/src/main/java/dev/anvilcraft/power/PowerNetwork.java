@@ -5,46 +5,63 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
 /// 一个服务端世界的电网集合。所有操作都在世界线程完成，元件在自身的游戏刻中执行工作。
 ///
-/// 端口的范围重叠时自动并网。每次写入先结算受影响的所有端口，再按顺序派发快照变更事件。
+/// 传电范围重叠时自动并网。其他端口按碰撞体积挂接，只有受供电覆盖的需求参与结算。每次写入先结算受影响的所有端口，再按顺序派发快照变更事件。
 public final class PowerNetwork {
     private final RangeIndex index = new RangeIndex();
     private final ArrayDeque<Runnable> notifications = new ArrayDeque<>();
+    private final PowerCoverage coverage = new PowerCoverage();
+    private final GridChanges changes = new GridChanges();
     private boolean dispatching;
     private long nextId = 1;
-    final RangeTypes types = new RangeTypes();
+    private final RangeTypes types = new RangeTypes();
     @Nullable PowerBatch active;
 
     /// 创建一个没有端口的独立电网空间。
     public PowerNetwork() {}
 
-    /// 接入一个元件并结算所在电网。首次回调可能早于本方法返回，应使用回调传入的端口。
+    /// 接入一个碰撞、传电和供电共用同一体积的元件。
     ///
-    /// @param range 元件在世界坐标中的接入范围
-    /// @param power 初始发电和用电功率
-    /// @param listener 接收该端口的电网快照变更
-    /// @return 由宿主持有、在卸载时关闭的端口
+    /// @param range 共用范围
+    /// @param power 初始功率申报
+    /// @param listener 结算后的快照监听器
+    /// @return 由宿主持有的端口
     public PowerPort connect(PowerRange range, Power power, PowerNetworkListener listener) {
+        return this.connect(PowerRanges.shared(range), power, listener);
+    }
+
+    /// 按独立的碰撞、传电、供电范围接入元件。首次回调可能早于本方法返回，应使用回调传入的端口。
+    ///
+    /// @param ranges 元件的世界空间范围配置
+    /// @param power 初始发电和用电功率
+    /// @param listener 接收电网快照和本设备入网、受电状态变化
+    /// @return 宿主卸载时需要关闭的端口
+    public PowerPort connect(PowerRanges ranges, Power power, PowerNetworkListener listener) {
         if (this.active != null) {
-            return this.active.connect(range, power, listener);
+            return this.active.connect(ranges, power, listener);
         }
-        PowerPort port = this.create(range, power, listener);
-        this.types.replace(null, range);
-        this.index.insert(port, null);
-        this.join(port, Power.IDLE);
+        PowerPort port = this.create(ranges, power, listener);
+        this.types.replace(null, ranges);
+        this.coverage.replace(port, null, ranges);
+        if (ranges.transmission() == null) {
+            this.changes.assign(port, new PowerGrid(port.id()));
+        } else {
+            this.index.insert(port, null);
+            this.join(port);
+        }
         this.dispatch();
         return port;
     }
 
-    PowerPort create(PowerRange range, Power power, PowerNetworkListener listener) {
-        return new PowerPort(this, this.nextId++, range, power, listener);
+    PowerPort create(PowerRanges ranges, Power power, PowerNetworkListener listener) {
+        return new PowerPort(this, this.nextId++, ranges, power, listener);
     }
 
     /// 显式合并同一世界线程的写入，包括宿主在回调中直接调用的本网络端口操作。
@@ -72,17 +89,8 @@ public final class PowerNetwork {
         if (batch.changes.isEmpty()) {
             return;
         }
-        if (batch.changes.entrySet().stream().allMatch(entry -> {
-            PowerPort port = entry.getKey();
-            PendingPort pending = entry.getValue();
-            return !pending.closing && port.grid() != PowerGrid.DETACHED && port.range().equals(pending.range);
-        })) {
-            this.commitPower(batch);
-            return;
-        }
-        // 同网的纯拆除批次只需处理最终保留的边。整网退出时直接丢弃双向邻接表。
         PowerGrid original = batch.changes.keySet().iterator().next().grid();
-        if (batch.changes.size() < original.members.size() && batch.changes.entrySet().stream()
+        if (original != PowerGrid.DETACHED && batch.changes.entrySet().stream()
             .allMatch(entry -> entry.getValue().closing && entry.getKey().grid() == original)) {
             this.removeSubset(original, batch.changes.keySet());
             return;
@@ -92,12 +100,15 @@ public final class PowerNetwork {
         var affected = new LinkedHashSet<PowerPort>();
         batch.changes.forEach((port, pending) -> {
             boolean adding = port.grid() == PowerGrid.DETACHED;
-            port.reindex = adding || pending.closing || !port.range().equals(pending.range);
-            if (!adding) {
+            if (!adding && (pending.closing || !port.ranges().body().equals(pending.ranges.body()))) {
+                this.coverage.invalidateBody(port);
+            }
+            PowerRange oldWire = adding ? null : port.ranges().transmission();
+            PowerRange newWire = pending.closing ? null : pending.ranges.transmission();
+            if (oldWire != null && !oldWire.equals(newWire)) {
                 grids.add(port.grid());
-                if (port.reindex) {
-                    this.index.remove(port.range(), port);
-                }
+                this.index.remove(oldWire, port);
+                port.reindex = true;
             }
         });
         // 整个分量同时移出时可以丢弃两侧邻接表，否则只解绑变动端口的旧边。
@@ -112,45 +123,80 @@ public final class PowerNetwork {
             }
         }
         batch.changes.forEach((port, pending) -> {
+            PowerRanges before = port.grid() == PowerGrid.DETACHED ? null : port.ranges();
+            PowerRanges after = pending.closing ? null : pending.ranges;
+            if (!Objects.equals(before, after)) {
+                this.coverage.replace(port, before, after);
+            }
             if (pending.closing) {
-                port.assign(PowerGrid.DETACHED, this.notifications);
+                this.changes.assign(port, PowerGrid.DETACHED);
                 port.reindex = false;
-            } else {
-                port.apply(pending);
+                return;
+            }
+            boolean changedRole = before != null && (before.transmission() == null) != (pending.ranges.transmission() == null);
+            if (changedRole) {
+                this.changes.assign(port, PowerGrid.DETACHED);
+            }
+            this.changes.update(port, pending.ranges, pending.power);
+            if (changedRole) {
+                this.coverage.regroup(port);
+            }
+            if (pending.ranges.transmission() == null) {
+                if (port.grid() == PowerGrid.DETACHED) {
+                    this.changes.assign(port, new PowerGrid(port.id()));
+                }
+                port.reindex = false;
+            } else if (port.reindex || port.grid() == PowerGrid.DETACHED) {
+                port.reindex = true;
                 affected.add(port);
             }
         });
         boolean additionsOnly = grids.isEmpty();
-        if (this.index.insertBatch(affected, grids)) {
+        if (!affected.isEmpty() && this.index.insertBatch(affected, grids)) {
             if (additionsOnly && grids.size() == 1) {
-                this.extend(grids.iterator().next(), affected);
+                this.bind(affected, grids.iterator().next());
                 return;
             }
-            this.publishConnected(affected);
+            this.bind(affected, new PowerGrid(affected.getFirst().id()));
             return;
         }
         for (PowerGrid grid : grids) {
-            for (PowerPort port : grid.members) {
-                if (port.grid() != PowerGrid.DETACHED) {
-                    affected.add(port);
-                }
-            }
+            affected.addAll(grid.members);
         }
         this.rebuild(affected);
     }
 
-    /// 查询覆盖指定点的电网，包括边界上相切但互不连通的电网。
+    /// 查询传电范围覆盖指定点的电网，包括边界上相切但互不连通的电网。
     ///
     /// @param point 世界坐标
-    /// @return 按电网去重的只读快照集合；没有命中时为空
+    /// @return 按电网去重的只读快照集合
     public Set<GridState> at(Vec3 point) {
         return this.index.at(point);
     }
 
-    void onPortUpdated(PowerPort port, PowerRange previousRange, Power previousPower) {
-        if (!port.range().equals(previousRange)) {
-            this.index.move(port, previousRange);
-            EdgeChange change = this.index.refresh(port, previousRange);
+    /// 查询供电范围覆盖指定点的电网。点查询包含边界，设备受电另按碰撞体积判定。
+    ///
+    /// @param point 世界坐标
+    /// @return 包含过载和无发电电网的只读快照集合
+    public Set<GridState> supplyAt(Vec3 point) {
+        return this.coverage.at(point);
+    }
+
+    void update(PowerPort port, PowerRanges ranges, Power power) {
+        PowerRanges before = port.ranges();
+        if ((before.transmission() == null) != (ranges.transmission() == null)) {
+            this.batch(batch -> batch.update(port, ranges, power));
+            return;
+        }
+        if (!before.equals(ranges)) {
+            this.types.replace(before, ranges);
+            this.coverage.replace(port, before, ranges);
+        }
+        this.changes.update(port, ranges, power);
+        PowerRange previous = before.transmission();
+        if (previous != null && !previous.equals(ranges.transmission())) {
+            this.index.move(port, previous);
+            EdgeChange change = this.index.refresh(port, previous);
             if (change == EdgeChange.REBUILD) {
                 Set<PowerPort> affected = new LinkedHashSet<>(port.grid().members);
                 for (PowerPort neighbor : port.neighbors) {
@@ -159,64 +205,43 @@ public final class PowerNetwork {
                     }
                 }
                 this.rebuild(affected);
-                this.dispatch();
-                return;
-            }
-            if (change == EdgeChange.MERGE) {
-                this.join(port, previousPower);
-                this.dispatch();
-                return;
+            } else if (change == EdgeChange.MERGE) {
+                this.join(port);
             }
         }
-        Power power = port.power();
-        if (!previousPower.equals(power)) {
-            GridState state = port.state();
-            long generation = state.generation() - previousPower.generation() + power.generation();
-            long demand = state.demand() - previousPower.demand() + power.demand();
-            port.grid().publish(new GridState(state.id(), state.size(), generation, demand), this.notifications);
-            this.dispatch();
-        }
+        this.dispatch();
     }
 
-    // 此路径已证明原分量不拆分。保留最大的成员集合，只改写较小分量的端口指针。
-    private void join(PowerPort port, Power previous) {
+    // 原分量不会拆分，保留最大成员集合，只改写较小分量的端口指针。
+    private void join(PowerPort port) {
         Set<PowerGrid> grids = new LinkedHashSet<>();
-        boolean adding = port.grid() == PowerGrid.DETACHED;
-        if (!adding) {
-            grids.add(port.grid());
+        PowerGrid target = port.grid();
+        if (target != PowerGrid.DETACHED) {
+            grids.add(target);
         }
         for (PowerPort other : port.neighbors) {
-            grids.add(other.grid());
-        }
-        long id = port.id();
-        int size = adding ? 1 : 0;
-        long generation = (long) port.power().generation() - previous.generation();
-        long demand = (long) port.power().demand() - previous.demand();
-        PowerGrid target = PowerGrid.DETACHED;
-        for (PowerGrid grid : grids) {
-            id = Math.min(id, grid.state.id());
-            size += grid.state.size();
-            generation += grid.state.generation();
-            demand += grid.state.demand();
-            if (grid.state.size() > target.state.size()) {
+            PowerGrid grid = other.grid();
+            if (grids.add(grid) && grid.members.size() > target.members.size()) {
                 target = grid;
             }
         }
-        GridState next = new GridState(id, size, generation, demand);
         if (target == PowerGrid.DETACHED) {
-            target = new PowerGrid(next);
-        } else {
-            target.publish(next, this.notifications);
+            target = new PowerGrid(port.id());
         }
         for (PowerGrid grid : grids) {
             if (grid != target) {
-                for (PowerPort other : grid.members) {
-                    target.add(other, this.notifications);
-                }
+                this.bind(List.copyOf(grid.members), target);
             }
         }
-        if (adding) {
-            target.add(port, this.notifications);
+        this.changes.assign(port, target);
+    }
+
+    private void bind(Collection<PowerPort> members, PowerGrid grid) {
+        for (PowerPort port : members) {
+            if (port.grid() != PowerGrid.DETACHED && port.grid() != grid) {
+                this.coverage.regroup(port);
+            }
+            this.changes.assign(port, grid);
         }
     }
 
@@ -226,12 +251,8 @@ public final class PowerNetwork {
     }
 
     private void removeSubset(PowerGrid grid, Collection<PowerPort> removed) {
-        long id = grid.state.id();
-        long generation = grid.state.generation();
-        long demand = grid.state.demand();
         boolean connected = true;
         boolean replaceId = false;
-        // 只移除极小一部分时，邻域内的证明比遍历整个成员集合更合适。
         boolean bulk = removed.size() >= 8 && removed.size() >= grid.members.size() / 128;
         if (bulk) {
             for (PowerPort port : removed) {
@@ -239,22 +260,22 @@ public final class PowerNetwork {
             }
         }
         for (PowerPort port : removed) {
-            this.index.remove(port.range(), port);
-            this.types.replace(port.range(), null);
-            grid.remove(port);
-            replaceId = replaceId || port.id() == id;
-            generation -= port.power().generation();
-            demand -= port.power().demand();
-            if (bulk) {
-                port.neighbors.discard();
-            } else {
-                // 逐个作证后立即解绑，避免同批删除的两个桥互相充当永久替代路径。
-                if (connected && !port.canRemove()) {
-                    connected = false;
+            this.types.replace(port.ranges(), null);
+            this.coverage.replace(port, port.ranges(), null);
+            if (port.ranges().transmission() != null) {
+                this.index.remove(port.range(), port);
+                replaceId = replaceId || port.id() == grid.id;
+                if (bulk) {
+                    port.neighbors.discard();
+                } else {
+                    // 逐个验证后立即解绑，避免同批删除的两个桥互相充当永久替代路径。
+                    if (connected && !port.canRemove()) {
+                        connected = false;
+                    }
+                    port.unlink();
                 }
-                port.unlink();
             }
-            port.assign(PowerGrid.DETACHED, this.notifications);
+            this.changes.assign(port, PowerGrid.DETACHED);
         }
         if (bulk) {
             for (PowerPort port : removed) {
@@ -266,46 +287,13 @@ public final class PowerNetwork {
             return;
         }
         if (!connected) {
-            this.rebuild(grid.members);
-            return;
-        }
-        if (replaceId) {
-            id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
-        }
-        grid.publish(new GridState(id, grid.members.size(), generation, demand), this.notifications);
-    }
-
-    // 旧网没有删边，且每个新端口均已由索引证明可沿先前端口到达这个唯一的旧网。
-    private void extend(PowerGrid grid, Set<PowerPort> additions) {
-        GridState before = grid.state;
-        long generation = before.generation();
-        long demand = before.demand();
-        for (PowerPort port : additions) {
-            generation += port.power().generation();
-            demand += port.power().demand();
-        }
-        grid.publish(new GridState(before.id(), before.size() + additions.size(), generation, demand), this.notifications);
-        for (PowerPort port : additions) {
-            grid.add(port, this.notifications);
+            this.rebuild(List.copyOf(grid.members));
+        } else if (replaceId) {
+            grid.id = grid.members.stream().mapToLong(PowerPort::id).min().orElseThrow();
         }
     }
 
-    private void publishConnected(Set<PowerPort> members) {
-        long id = Long.MAX_VALUE;
-        long generation = 0;
-        long demand = 0;
-        for (PowerPort port : members) {
-            id = Math.min(id, port.id());
-            generation += port.power().generation();
-            demand += port.power().demand();
-        }
-        PowerGrid grid = new PowerGrid(new GridState(id, members.size(), generation, demand), members);
-        for (PowerPort port : members) {
-            grid.assignMember(port, this.notifications);
-        }
-    }
-
-    private void rebuild(Set<PowerPort> remaining) {
+    private void rebuild(Collection<PowerPort> remaining) {
         for (PowerPort port : remaining) {
             port.pendingSearch = true;
         }
@@ -317,13 +305,16 @@ public final class PowerNetwork {
     }
 
     private void rebuildComponent(PowerPort first) {
-        Set<PowerPort> members = new LinkedHashSet<>();
+        PowerGrid grid = new PowerGrid(first.id());
         ArrayDeque<PowerPort> queue = new ArrayDeque<>();
         first.pendingSearch = false;
         queue.add(first);
         while (!queue.isEmpty()) {
             PowerPort port = queue.removeFirst();
-            members.add(port);
+            if (port.grid() != PowerGrid.DETACHED) {
+                this.coverage.regroup(port);
+            }
+            this.changes.assign(port, grid);
             for (int i = 0; i < port.neighbors.size(); i++) {
                 PowerPort neighbor = port.neighbors.get(i);
                 if (neighbor.pendingSearch) {
@@ -332,22 +323,11 @@ public final class PowerNetwork {
                 }
             }
         }
-        this.publishConnected(members);
-    }
-
-    private void commitPower(PowerBatch batch) {
-        var states = new LinkedHashMap<PowerGrid, GridState>();
-        batch.changes.forEach((port, pending) -> {
-            GridState state = states.getOrDefault(port.grid(), port.state());
-            long generation = state.generation() - port.power().generation() + pending.power.generation();
-            long demand = state.demand() - port.power().demand() + pending.power.demand();
-            states.put(port.grid(), new GridState(state.id(), state.size(), generation, demand));
-            port.apply(pending);
-        });
-        states.forEach((grid, state) -> grid.publish(state, this.notifications));
     }
 
     private void dispatch() {
+        this.coverage.settle(this.index, this.changes);
+        this.changes.publish(this.notifications);
         if (this.dispatching) {
             return;
         }
